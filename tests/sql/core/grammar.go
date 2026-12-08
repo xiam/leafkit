@@ -30,6 +30,22 @@ func sym(text string) p.Rule                      { return Skip(Symbol(text)) }
 func makeNode(kind tree.Kind, body p.Rule) p.Rule { return p.Make(string(kind), kind, body) }
 func choose(rules ...p.Rule) p.Rule               { return p.Choose(p.ChoiceSpec{}, rules...) }
 
+// recoverAt limits local recovery to a known lookahead. Its guard adds no
+// expected tokens if the original failure occurred at unrelated input.
+func recoverAt(slot string, body p.Rule, boundary p.Boundary) p.Rule {
+	peek := p.Program("boundary", map[string]p.ProgramState{
+		"boundary": {Step: func(look p.Look, _ p.View) p.Move {
+			for _, pattern := range boundary.At {
+				if p.Matches(look, pattern) {
+					return p.Return()
+				}
+			}
+			return p.Reject()
+		}},
+	})
+	return choose(body, p.Seq(peek, p.Recover(slot, body, boundary)))
+}
+
 // Grammar returns independent rule maps. Replace named rules before Configure.
 // All composition points retain parser.Ref calls: name, identifier, operand,
 // expression, comparison, modifiers, projection, table, join, order, select,
@@ -38,6 +54,12 @@ func Grammar() p.Grammar {
 	ref, bind := p.Ref, p.Bind
 	list := func(item p.Rule) p.Rule { return p.Seq(item, p.Many(p.Seq(sym(","), item))) }
 	alias := p.Opt(p.Seq(kw("AS"), bind("alias", ref("name"))))
+	from := recoverAt("missing-table", ref("table"), p.Boundary{At: []p.Pattern{
+		p.Kind(Keyword("WHERE")), p.Kind(Keyword("ORDER")), p.EndOfFile(),
+	}})
+	from = recoverAt("quoted-table", from, p.Boundary{
+		At: []p.Pattern{p.Kind(UnterminatedNameToken)}, Consume: true,
+	})
 	operators := []p.Rule{}
 	for _, op := range []string{"=", "<>", "!=", "<=", ">=", "<", ">"} {
 		operators = append(operators, Token(Symbol(op)))
@@ -54,7 +76,9 @@ func Grammar() p.Grammar {
 		"comparison": makeNode(ComparisonKind, p.Seq(
 			bind("left", ref("expression")),
 			bind("operator", makeNode(OperatorKind, choose(operators...))),
-			bind("right", ref("expression")))),
+			bind("right", recoverAt("quoted-operand", ref("expression"), p.Boundary{
+				At: []p.Pattern{p.Kind(UnterminatedStringToken), p.Kind(UnterminatedNameToken)}, Consume: true,
+			})))),
 		"join": makeNode(JoinKind, p.Seq(
 			kw("INNER"), kw("JOIN"), bind("table", ref("table")),
 			kw("ON"), bind("condition", ref("comparison")))),
@@ -66,7 +90,8 @@ func Grammar() p.Grammar {
 		"select": makeNode(SelectKind, p.Seq(
 			kw("SELECT"), bind("modifiers", ref("modifiers")),
 			bind("projections", list(ref("projection"))),
-			kw("FROM"), bind("from", ref("table")), bind("joins", p.Many(ref("join"))),
+			kw("FROM"), bind("from", from),
+			bind("joins", p.Many(ref("join"))),
 			p.Opt(p.Seq(kw("WHERE"), bind("where", ref("comparison")))),
 			p.Opt(p.Seq(kw("ORDER"), kw("BY"), bind("order", list(ref("order"))))),
 			bind("suffix", ref("suffix")))),

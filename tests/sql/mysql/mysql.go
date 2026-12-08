@@ -58,11 +58,12 @@ func Grammar() p.Grammar {
 // Scanner fixes ANSI_QUOTES and NO_BACKSLASH_ESCAPES, as well as the core's
 // bounded lexical subset. Backticks double to escape; keyword guards are ASCII.
 func Scanner(cur *cursor.Reader) *scan.Scanner {
-	backtick := lex.Sequence(lex.Literal("`"),
-		lex.OneOrMore(lex.Choice(lex.Literal("``"), lex.Rune(lex.RuneSet("`\r\n").Not()))), lex.Literal("`"))
-	return sql.Scanner(cur,
-		sql.LexRule{Kind: scan.TokenType(BacktickNameToken), Rule: backtick},
-		sql.LexRule{Kind: scan.TokenType(StraightJoinToken), Rule: lex.KeywordsIgnoreCaseWithGuard(lex.ASCIIWord, "STRAIGHT_JOIN")})
+	rules := sql.QuotedNameRules(BacktickNameToken, '`', '`')
+	rules = append(rules, sql.LexRule{
+		Kind: scan.TokenType(StraightJoinToken),
+		Rule: lex.KeywordsIgnoreCaseWithGuard(lex.ASCIIWord, "STRAIGHT_JOIN"),
+	})
+	return sql.Scanner(cur, rules...)
 }
 
 // Builders retains shared nodes and snapshot-backed names, including raw quotes.

@@ -47,6 +47,49 @@ The [native matrix](../tests/sql/guide_test.go) accepts each extension in its
 own dialect and rejects its unambiguous syntax in the other dialects and
 core. A parser's acceptance alone does not establish engine semantics.
 
+## Parse a snapshot with an unfinished quote
+
+For each revision, create a fresh `core.Snapshot` and parse it with the
+dialect's `Parse`. Check `core.Diagnostics` before using or printing the
+tree. For an unfinished comparison operand or initial FROM name, the
+diagnostic points to the opening delimiter. Completed syntax can still be
+present in the returned tree. For example, deleting the closer in
+`SELECT id FROM t WHERE v = 'can''t ORDER BY' ORDER BY id` preserves the
+projection and table and leaves an error in the comparison. Both occurrences
+of ORDER BY are inside the unfinished string. Restoring the closer on a fresh
+snapshot recovers the real ordering clause.
+
+[`TestQuoteEdits`](../tests/sql/quote_edit_test.go) checks these revisions for
+all three dialects with whole and bytewise input. See the
+[SQL contract](specs/sql.md#unfinished-quotes) for each delimiter's boundary.
+
+## Edit a SELECT buffer
+
+Call `parser.OpenEdit` with the starting text and a binding that configures
+your grammar and scanner. The binding uses the provided snapshot ID and text
+for both the source and any snapshot-backed values. Use the current result's
+revision when applying an edit.
+
+```go
+before := session.Current()
+const start = len("SELECT id FROM ")
+after, err := session.Apply(parser.Edit{
+    Base: before.Revision(), Start: start, End: start + len("users"),
+})
+```
+
+In `SELECT id FROM users ORDER BY id`, removing `users` keeps the projection
+and ORDER BY and reports `missing-table` at byte 16. Inserting the table again
+repairs the next revision. Retain `before` to read the original table name
+with `before.Snapshot().Slice(span)`. Display `after.Root()` and
+`after.Diagnostics()` together when the edit succeeds. On error, read the
+current result before deciding whether to retry with new byte offsets.
+
+[`Example_editSQL`](../tests/sql/edit_test.go) shows the complete binding
+and how to read the old span. See the
+[parser contract](specs/parser.md#editable-buffers) for revision and concurrency
+rules and the [SQL contract](specs/sql.md#missing-from-table) for recovery.
+
 ## Translate a row limit safely
 
 The same runnable example parses:
@@ -101,7 +144,7 @@ Run the optional [engine procedure](../tests/sql/translate/engines.md) in
 its two disposable, memory-capped containers. It compares ordered integer
 rows on PostgreSQL and SQL Server, with seven accepted controls, a tied
 cutoff and an alias-shadowing counterexample. Ordinary tests skip this check
-unless `LEAFKIT_ENGINE_PARITY=1`; report its actual opt-in result separately.
+unless `LEAFKIT_ENGINE_PARITY=1`.
 This does not verify MySQL execution or arbitrary SQL semantics.
 
 Smoke-test the benchmarks:
@@ -110,7 +153,7 @@ Smoke-test the benchmarks:
 GOTOOLCHAIN=go1.23.12 go test ./tests/sql/bench -run '^$' -bench . -benchtime=1x -benchmem -count=1 -cpu=1
 ```
 
-Use the [benchmark method](../tests/sql/bench/method.md) for repeated private
+Use the [benchmark method](../tests/sql/bench/method.md) for repeated
 measurements. It checks equal normalized trees and visitor results before
 timing the matched frozen corpus. Grammar construction stays outside timed
 loops; lexing, parsing and fresh input setup stay inside. Whole and 64-byte
@@ -118,9 +161,3 @@ stream schedules are separate, as are native and rejected inputs. There is
 no speed guarantee or timing threshold.
 
 Run `make fmt-check`, `make vet` and `make test` for the complete repository.
-`TestPublishedFilesLinkNoInternalHost` checks tracked exportable files.
-To test the actual public snapshot, use `git archive HEAD`, extract it to a
-fresh directory and run the same checks there. That scan intentionally skips
-outside a Git checkout; inspect the archive separately for excluded files
-and internal links. On a systemd runner, put each Go or Make check inside
-its own `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 -q --`.

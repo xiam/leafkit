@@ -13,6 +13,7 @@ func (c *chart[N]) open(cell *chartCell) {
 		c.runIsland(cell)
 		return
 	}
+
 	switch rule.kind {
 	case sequenceRule:
 		c.sequence(cell, rule, 0, cell.entry())

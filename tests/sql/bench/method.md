@@ -2,7 +2,7 @@
 
 Use the commands in [the README](README.md) from the module root. Use the same
 Go toolchain, dependency versions, CPU setting and benchmark flags for every
-parser in one comparison. Save repeated raw output privately. No timing value
+parser in one comparison. Save repeated raw output. No timing value
 is a pass/fail threshold or a performance guarantee.
 
 ## Matched work
@@ -74,15 +74,13 @@ and streamed diagnostics within each parser. Expected-token lists may differ
 between dialects. Rejection is separate from successful parse comparisons.
 `TestSeparateWorkloads` verifies these checks without benchmarking.
 
-## Private provenance
+## Reproducibility record
 
-Keep raw benchmark output and the following record together outside public
-exports: repository commit, dirty status, corpus manifest and query digests,
+Keep raw benchmark output and the following record together: repository commit, dirty status, corpus manifest and query digests,
 Go version, `go env GOOS GOARCH GOAMD64 CGO_ENABLED`, module versions, command
 and flags, sample count, UTC interval, CPU model, logical CPU count,
 GOMAXPROCS, OS/kernel, memory cap and any competing workload observations.
-Record the Flux handle when used. Use one invocation for all matched parsers
+Use one invocation for all matched parsers
 so command options agree. On a shared host, report scheduling noise and avoid
 claims of isolated hardware. A repeated run is evidence for that environment,
-not a guarantee. Public documents contain the method and runnable commands;
-measured results belong only in private evidence.
+not a guarantee.

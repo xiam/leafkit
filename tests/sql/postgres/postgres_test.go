@@ -163,7 +163,12 @@ func TestTypedModifierAndSharedVisitor(t *testing.T) {
 }
 
 func TestDollarSpellingValueAndReuse(t *testing.T) {
-	for _, raw := range []string{"$$$$", "$tag$it'$other$\\λ\n$tag$", "$Tag_2$a$tag_2$b$Tag_2$", "$a$a$ax$aa$a$"} {
+	for _, raw := range []string{
+		"$$$$",
+		"$tag$it'$other$\\λ\n$tag$",
+		"$Tag_2$a$tag_2$b$Tag_2$",
+		"$a$a$ax$aa$a$",
+	} {
 		text := "SELECT " + raw + " FROM users"
 		for _, chunked := range []bool{false, true} {
 			root := parse(t, text, chunked)
@@ -202,8 +207,22 @@ func TestDollarSpellingValueAndReuse(t *testing.T) {
 
 func TestRejectedDialectSyntax(t *testing.T) {
 	for _, text := range []string{
-		"SELECT DISTINCT ON () id FROM users", "SELECT DISTINCT ON (id,) id FROM users", "SELECT DISTINCT ON id FROM users", "SELECT DISTINCT ON (id id FROM users", "SELECT DISTINCT ON (id) FROM users", "SELECT DISTINCT ON (*) id FROM users", "SELECT DISTINCT ON (id) DISTINCT id FROM users",
-		"SELECT $x$unclosed FROM users", "SELECT $x$wrong$X$ FROM users", "SELECT $1$bad$1$ FROM users", "SELECT $x-y$bad$x-y$ FROM users", "SELECT$x$body$x$ FROM users", "SELECT $x$a\x00b$x$ FROM users", "SELECT $$a$$x FROM users", "SELECT ALL id FROM users",
+		"SELECT DISTINCT ON () id FROM users",
+		"SELECT DISTINCT ON (id,) id FROM users",
+		"SELECT DISTINCT ON id FROM users",
+		"SELECT DISTINCT ON (id id FROM users",
+		"SELECT DISTINCT ON (id) FROM users",
+		"SELECT DISTINCT ON (*) id FROM users",
+		"SELECT DISTINCT ON (id) DISTINCT id FROM users",
+
+		"SELECT $x$unclosed FROM users",
+		"SELECT $x$wrong$X$ FROM users",
+		"SELECT $1$bad$1$ FROM users",
+		"SELECT $x-y$bad$x-y$ FROM users",
+		"SELECT$x$body$x$ FROM users",
+		"SELECT $x$a\x00b$x$ FROM users",
+		"SELECT $$a$$x FROM users",
+		"SELECT ALL id FROM users",
 	} {
 		t.Run(text, func(t *testing.T) {
 			whole, chunked := parse(t, text, false), parse(t, text, true)
@@ -267,7 +286,16 @@ func TestLimit(t *testing.T) {
 			}
 		}
 	}
-	for _, tail := range []string{"LIMIT", "LIMIT -1", "LIMIT 1.5", "LIMIT ALL", "LIMIT 9223372036854775808", "LIMIT 1 OFFSET 1", "LIMIT (1)", "LIMIT 1 LIMIT 2"} {
+	for _, tail := range []string{
+		"LIMIT",
+		"LIMIT -1",
+		"LIMIT 1.5",
+		"LIMIT ALL",
+		"LIMIT 9223372036854775808",
+		"LIMIT 1 OFFSET 1",
+		"LIMIT (1)",
+		"LIMIT 1 LIMIT 2",
+	} {
 		whole, chunked := parse(t, "SELECT id FROM users "+tail, false), parse(t, "SELECT id FROM users "+tail, true)
 		require.Len(t, core.Diagnostics(whole), 1, "accepted %s", tail)
 		require.Len(t, core.Diagnostics(chunked), 1, "accepted %s", tail)

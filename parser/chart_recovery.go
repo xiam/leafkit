@@ -116,6 +116,7 @@ func (c *chart[N]) finishFile() Status {
 	if c.file != nil {
 		return c.scanFile()
 	}
+
 	var best chartResult
 	var files []chartFile
 	var bestEnd Read
@@ -146,6 +147,7 @@ func (c *chart[N]) finishFile() Status {
 			}
 		}
 	}
+
 	if len(files) != 0 {
 		if best.cost != 0 {
 			reading := selectChartReading(best)
@@ -154,6 +156,7 @@ func (c *chart[N]) finishFile() Status {
 		c.parser.root, c.err = c.parser.constructForest(files)
 		return Done
 	}
+
 	var miss *chartMiss
 	if misses := c.settledMisses(c.root); len(misses) != 0 {
 		miss = misses[0]
@@ -176,6 +179,7 @@ func (c *chart[N]) finishFile() Status {
 		}
 		miss = &chartMiss{chartResult: chartResult{end: point}, found: c.parser.look(read), request: c.parser.engine.request}
 	}
+
 	if miss.needOffer {
 		read, err := c.read(miss.end, miss.request)
 		if err != nil {
@@ -189,6 +193,7 @@ func (c *chart[N]) finishFile() Status {
 		resolved.found, resolved.needOffer = c.parser.look(read), false
 		miss = &resolved
 	}
+
 	scan := &chartScan{miss: miss, point: miss.end, out: miss.out}
 	if miss != suffix {
 		keep := c.parser.start

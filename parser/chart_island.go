@@ -39,6 +39,7 @@ func (c *chart[N]) advanceIsland(cell *chartCell, vm *Session[N], held *heldChar
 			c.err = limitError("steps", s.engine.limits.Steps)
 			return
 		}
+
 		before := vm.takes
 		paused, err := vm.tick()
 		if err != nil {
@@ -53,6 +54,7 @@ func (c *chart[N]) advanceIsland(cell *chartCell, vm *Session[N], held *heldChar
 			c.suspend(cell, func() { c.advanceIsland(cell, vm, held) })
 			return
 		}
+
 		c.work++
 		if vm.takes > before {
 			vm.zeros = 0
@@ -65,11 +67,13 @@ func (c *chart[N]) advanceIsland(cell *chartCell, vm *Session[N], held *heldChar
 		}
 		vm.releaseInput()
 	}
+
 	if len(vm.frames) != 0 {
 		// Give other live arms a turn before continuing a long island.
 		c.enqueue(func() { c.advanceIsland(cell, vm, held) })
 		return
 	}
+
 	recognized := vm.recognized
 	out := convertChartOutput(recognized.output, vm.tokens, make(map[*recipe]*chartNode))
 	tape := tapeOf(vm.tokens)
@@ -80,6 +84,7 @@ func (c *chart[N]) advanceIsland(cell *chartCell, vm *Session[N], held *heldChar
 		end: chartPoint{vm.mark, vm.virtual}, state: vm.state, takes: vm.takes,
 		out: out, tape: tape,
 	}
+
 	if vm.repairCount != 0 {
 		cost, first := chartRepairRank(out)
 		value.cost = cost
@@ -98,6 +103,7 @@ func (c *chart[N]) advanceIsland(cell *chartCell, vm *Session[N], held *heldChar
 		}
 		value.repairs = &chartRepairLog{keys: keys}
 	}
+
 	if miss := recognized.miss; miss != nil {
 		value.end = chartPoint{miss.mark, miss.virtual}
 		value.state = miss.state
@@ -112,6 +118,7 @@ func (c *chart[N]) advanceIsland(cell *chartCell, vm *Session[N], held *heldChar
 		})
 		return
 	}
+
 	c.emit(cell, value)
 }
 

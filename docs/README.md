@@ -1,8 +1,6 @@
 # Documentation
 
-- [Implementation report](closing-report.md) records the foundation, findings
-  and inputs for consumer ports.
-- [Public API inventory](api.md) lists the exported surface and decisions.
+- [Public API inventory](api.md) lists the exported surface.
 - [Write a grammar](writing-a-grammar.md) shows how to parse and evaluate
   a statement language and links to the reference grammars.
 - [Compose three SQL dialects](sql-example.md) walks through shared trees,
@@ -14,7 +12,7 @@
 - [Writing the documentation](writing.md) describes where to put information
   and how to support claims about current behavior.
 - [Specifications](specs/README.md) describes how to record the exact
-  contracts and design decisions.
+  contracts.
 - [bytescan adapter](specs/adapter.md) describes connecting a scanner or mode
   driver to the parser.
 
@@ -24,5 +22,3 @@ From the module root, run `make fmt-check`, `make vet`, and `make test`.
 Use Go 1.23 or later and a C compiler for the race detector. The
 [Makefile](../Makefile) defines the checks. The test target runs the suite with
 the race detector and disables cached test results.
-
-<!-- prose-internal: CI configuration notes moved to agent guidance. No library contract changed. -->

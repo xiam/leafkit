@@ -359,6 +359,7 @@ func (s *Session[N]) program(f *frame, rule site) (bool, error) {
 		f.accept(child.output, len(s.tokens))
 		f.child, f.childReturned = result{}, false
 	}
+
 	state := rule.states[f.label]
 	view := View{State: s.state, Parts: Parts{f.output, s.tokens}}
 	var move Move
@@ -375,9 +376,11 @@ func (s *Session[N]) program(f *frame, rule site) (bool, error) {
 		look = s.look(read)
 		move = state.Step(look, view)
 	}
+
 	if !declaredMove(state, move) {
 		return false, grammarError("undeclared move at program label %q", f.label)
 	}
+
 	switch move.kind {
 	case takeMove:
 		if read.Status != TokenReady {

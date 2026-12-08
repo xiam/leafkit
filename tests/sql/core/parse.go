@@ -35,9 +35,9 @@ func Parse(snapshot *Snapshot) (tree.Node, error) {
 	return root, err
 }
 
-// Diagnostics returns diagnostic leaves in source traversal order. The core
-// does not repair statements. A valid prefix can precede a trailing error;
-// always check the entire file before printing or consuming its SQL nodes.
+// Diagnostics returns diagnostic leaves in source traversal order. Local
+// recovery can preserve part of a SELECT. Always check the entire file
+// before printing or consuming its SQL nodes.
 func Diagnostics(root tree.Node) []*p.ErrorNode {
 	var result []*p.ErrorNode
 	if root == nil {

@@ -1,8 +1,8 @@
-# leafkit
+# LeafKit — Parse Anything
 
-LeafKit is a Go library for building and using syntax trees. You can represent
-`x + 1` as an addition with two children, then walk the tree to see where
-each part came from.
+LeafKit is a Go library for writing parsers and the syntax trees they build.
+You can represent `x + 1` as an addition with two children, then walk the tree
+to see where each part came from.
 
 ## Install
 

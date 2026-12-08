@@ -35,28 +35,27 @@ SQLCMDPASSWORD="$LEAFKIT_TSQL_PASSWORD" docker exec -e SQLCMDPASSWORD \
   -S tcp:127.0.0.1,1433 -U sa -C -b -Q 'SELECT 1'
 ```
 
-Run the opt-in check from the module root. On a systemd runner use the memory
-scope below. The containers have their own memory caps; the scope caps Go.
+Run the opt-in check from the module root. The containers have their own
+memory caps.
 
 ```sh
-LEAFKIT_ENGINE_PARITY=1 systemd-run --user --scope \
-  -p MemoryMax=8G -p MemorySwapMax=0 -q -- \
-  go test -v -count=1 ./tests/sql/translate -run '^TestEngineParity$'
+LEAFKIT_ENGINE_PARITY=1 go test -v -count=1 ./tests/sql/translate -run '^TestEngineParity$'
 ```
 
 `TestEngineParity` logs engine versions and compares source and translated
 ordered rows with the [TOP fixtures](testdata/top.json). It also runs the
 [tie fixture](testdata/ties.json): SQL Server returns four scores, while the
 explicitly lossy LIMIT returns three. The translator rejects that source
-before any target is produced. The [alias fixture](testdata/alias.json) also executes the review's bare-key
-counterexample and its historical unchecked target, logging actual rows.
+before any target is produced. The [alias fixture](testdata/alias.json) also executes a bare-key
+alias-shadowing counterexample and the unsafe target that a naive rewrite
+would produce, logging actual rows.
 Their cutoff has ties, so the test checks permissible rows without requiring
 an accidental tie order or a difference on every run. Translation must reject
 that source with an `ordering-key` range diagnostic. Qualified-key and proven
 key-alias controls remain accepted and must match ordered row oracles.
 The test reports a failure if either configured
-engine is unavailable. It skips when `LEAFKIT_ENGINE_PARITY` is unset, so report
-an actual opt-in result separately from ordinary parser tests.
+engine is unavailable. It skips when `LEAFKIT_ENGINE_PARITY` is unset, so an
+ordinary test pass does not show that the engines ran.
 
 Remove only the two containers created for this run, including their anonymous
 volumes. Leave shared images and other containers alone.

@@ -353,6 +353,7 @@ func (b *forestBuilder[N]) constructNode(r *chartNode) (N, error) {
 			in.Tokens.tokens = append(in.Tokens.tokens, tokens...)
 		}
 	}
+
 	chartVisit(r.body, false, func(piece *chartOutput) {
 		if piece.kind == tokenOutput {
 			add(nil, piece)
@@ -370,6 +371,7 @@ func (b *forestBuilder[N]) constructNode(r *chartNode) (N, error) {
 	if err != nil {
 		return zero, err
 	}
+
 	node, err := b.engine.build.Node(in)
 	if err != nil {
 		return zero, fmt.Errorf("%w in slot %q: %w", ErrBuild, r.slot, err)

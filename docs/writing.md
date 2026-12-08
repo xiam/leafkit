@@ -15,11 +15,5 @@ Use short sentences and familiar words. Give each sentence one idea.
 Explain technical terms when they first appear or link to their definition.
 When a detail moves out of the README, link to its new home.
 
-Keep measured speed figures and benchmark results out of public documents.
-Version numbers, examples, positions, test values, and license text can
-appear in public documents.
-
-Keep internal URLs out of every file included in the public export.
-Root `.gitattributes` lists the exclusions.
-`TestPublishedFilesLinkNoInternalHost` checks exported tracked files for the
-internal host. Keep private operational notes in `internal-docs/`.
+Do not put measured speed figures or benchmark results in the documentation.
+Version numbers, examples, positions, test values, and license text are fine.

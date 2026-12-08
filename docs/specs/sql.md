@@ -26,6 +26,38 @@ unrelated core exclusions (`TestRejectedDialectSyntax` in postgres and
 `TestRejectedSyntax` in mysql and tsql). Reference versions identify the
 syntax documentation used, not a promise of complete server compatibility.
 
+## Unfinished quotes
+
+**Current contract.** The SQL scanners report one unfinished token for a
+single-quoted string, PostgreSQL dollar string, MySQL backtick name or
+T-SQL bracket name that reaches its lexical boundary without a closer.
+The token starts at the opener. Doubled delimiters inside a string or name
+count as escapes, and a PostgreSQL dollar closer must match the opening
+tag byte for byte. The core single-quoted string and the MySQL and T-SQL
+names stop before CR or LF. PostgreSQL single-quoted strings can continue
+across line breaks, and dollar strings stop before NUL. All four forms can
+reach final EOF. Temporary chunk exhaustion pauses scanning.
+
+In a comparison's right operand or the initial FROM table name, the shared
+grammar consumes the unfinished token into a local diagnostic. The
+diagnostic's found point is the opening byte. The SELECT keeps its completed
+projection and any completed table or comparison children. Keyword-shaped
+text inside the token is unavailable to the grammar. `TestQuoteEdits` checks
+closed, deleted and restored snapshots on whole and bytewise input, including
+a real ORDER BY after each closed construct. `TestQuoteBoundaries` checks line,
+NUL and EOF boundaries.
+
+## Missing FROM table
+
+**Current contract.** When the shared grammar reaches WHERE, ORDER or
+final EOF where it expects the initial FROM table, it retains the SELECT
+and emits a `missing-table` diagnostic. In `core.Grammar` the recovery
+leaves the clause token for its enclosing rule and uses its start byte as
+a zero-width diagnostic span. EOF uses the byte at the end of the buffer.
+Restoring a valid table removes the diagnostic on the next parse.
+`TestSQLEditRevisions` checks the ORDER case through the editable buffer API
+for all three dialects. The core common fixtures check WHERE and EOF.
+
 ## Composition and translation boundary
 
 **Current contract.** Namespaced lexical rules and decoders can retain shared
@@ -65,12 +97,14 @@ and the translation contract).
 
 **Current contract.** These source tests verify the named capabilities.
 Commands and expected example output are in the [guide](../sql-example.md).
-Engine execution requires a separately reported opt-in run.
+Engine execution is opt-in (`LEAFKIT_ENGINE_PARITY=1`).
 
 | Capability | Test or source oracle |
 | --- | --- |
 | One portable query across three dialects; visitor; TOP translation; WITH TIES diagnostic | [`sql.Example`](../../tests/sql/guide_test.go) |
 | Four-parser whole/bytewise common corpus | [`sql.TestPortableMatrix`](../../tests/sql/guide_test.go), `core/testdata/common.json` |
+| Whole-buffer SQL edits and missing-table recovery | [`TestSQLEditRevisions`](../../tests/sql/edit_test.go) |
+| Quote edits, lexical boundaries and whole/bytewise recovery | [`TestQuoteEdits`, `TestQuoteBoundaries`](../../tests/sql/quote_edit_test.go) |
 | Native acceptance and foreign rejection, whole/bytewise | [`sql.TestNativeMatrix`](../../tests/sql/guide_test.go) |
 | Fresh grammar rules, decoder hooks, source-backed lexemes | [`core.TestComposition`, `TestNamespacedLexicalValue`](../../tests/sql/core/composition_test.go), [`TestLexemeReferencesAndReadOnlyAccess`](../../tests/sql/core/core_test.go) |
 | PostgreSQL token versus AST extension, shared visitor, bounds | [`TestDollarSpellingValueAndReuse`, `TestTypedModifierAndSharedVisitor`, `TestLimit`](../../tests/sql/postgres/postgres_test.go) |
@@ -79,9 +113,6 @@ Engine execution requires a separately reported opt-in run.
 | Translation, source preservation, target reparse and streaming | [`TestTopTranslation`, `TestPortableDialectsAndIdentifierRendering`, `TestStreamedTranslation`](../../tests/sql/translate/translate_test.go) |
 | Unsafe translation rejection and actual integer engine parity | [`TestTranslationDiagnostics`](../../tests/sql/translate/translate_test.go), [`TestEngineParity`, `TestBoundaryTieDiagnostic`, `TestAliasShadowingDiagnostic`](../../tests/sql/translate/engines_test.go) |
 | Matched trees and visits before timing; separate native/rejected work | [`bench.TestMatched`](../../tests/sql/bench/harness_test.go), [`TestSeparateWorkloads`, `BenchmarkMatched`, `BenchmarkDialectOnly`, `BenchmarkRejection`](../../tests/sql/bench/bench_test.go) |
-| Exported tracked files contain no internal host | [`TestPublishedFilesLinkNoInternalHost`](../../tests/published_files_test.go); `.gitattributes` defines archive exclusions |
 
-**Design principle.** Keep measured results and internal tracker URLs out of
-public documents. Archive verification and private execution evidence do not
-publish or release the example. Benchmark smoke checks establish runnable
-workloads; they make no performance claim.
+**Design principle.** Benchmark smoke checks establish runnable workloads;
+they make no performance claim.

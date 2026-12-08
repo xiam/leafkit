@@ -3,12 +3,12 @@
     "/.ai_review",
     "/.ai_review/**",
     "/.gitattributes",
-    "/internal-docs",
-    "/internal-docs/**"
+    "/docs/internal",
+    "/docs/internal/**"
   ],
   "published_branches": [
     "main"
   ],
   "schema_version": 2,
-  "source_hash": "sha256:98d63916e831f99d0ba9a2af87986c3e5c17a53a19feef3d2bd4d2a420d97afb"
+  "source_hash": "sha256:3b21a77f1f06def69f97d6eaf0f7c4e37459d80c9e9f2567ac05dd1f8246ce9d"
 }
