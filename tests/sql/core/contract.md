@@ -44,6 +44,15 @@ space, tab, CR or LF. Comments are `--` through the line end and non-nested
 `TestLexemeReferencesAndReadOnlyAccess` verify this mode. Unrecognized input
 becomes a Bytescan unknown token and produces a syntax diagnostic.
 
+**Current contract.** `StringRules` treats apostrophe pairs as escapes
+before deciding whether a quote closes a string. An unfinished single-quoted
+string ends before CR, LF or final EOF and uses `UnterminatedStringToken`.
+`Grammar` supplies local recovery for unfinished quoted operands and
+initial FROM names. `Problem.Found.Point` identifies the opening byte,
+and the recovery span includes leading trivia and the unfinished token.
+See the [SQL contract](../../../docs/specs/sql.md#unfinished-quotes) and
+`TestQuoteEdits` in [quote_edit_test.go](../quote_edit_test.go).
+
 **Current contract.** Shared token and node kinds use `sql:`. `NameToken`,
 `QuotedNameToken`, `StringToken`, `NumberToken`, `Keyword` and `Symbol` name
 the token contract. Dialect-only kinds must use a separate prefix, such as
@@ -147,8 +156,10 @@ spelling remains available through `Lexeme.Raw` and `Lexeme.Range`.
 diagnostics: a non-nil Go error reports a configuration, source, limit or
 construction failure. On malformed SQL, LeafKit returns a diagnostic tree.
 Callers must check `Diagnostics(root)` before consuming or printing it.
-A valid statement prefix can precede a trailing diagnostic; the core does
-not repair SQL. `TestCommonFixtures` checks matched expected trees,
+A valid statement prefix can precede a trailing diagnostic. Local quote and
+[missing-table recovery](../../../docs/specs/sql.md#missing-from-table) can
+also leave completed children inside a SELECT.
+`TestCommonFixtures` checks matched expected trees,
 diagnostic byte positions, found tokens and ordered expected token kinds.
 `TestRejectedSubset` checks additional rejected syntax and whole/chunked
 diagnostic equality. Both drive the same parser session through every byte

@@ -37,8 +37,11 @@ ASCII case insensitive and use the core ASCII word boundary. PERCENT is
 reserved so an unsupported percentage modifier cannot become a projection.
 Bracket identifiers decode doubled closing brackets (`]]`) to `]`; `[` needs
 no escape. Names are nonempty and cannot contain CR or LF, matching the
-example's bounded lexical mode. Shared quotes, comments and bare names retain
-the core behavior. `TestDialectFixtures`, `TestRejectedSyntax` and
+example's bounded lexical mode. An unfinished bracket name uses
+`core.UnterminatedNameToken` up to CR, LF or final EOF. `TestQuoteEdits` and
+`TestQuoteBoundaries` in [quote_edit_test.go](../quote_edit_test.go) check that
+a doubled closing bracket stays inside the name. Shared quotes, comments and
+bare names retain the core behavior. `TestDialectFixtures`, `TestRejectedSyntax` and
 `TestParseAndIsolation` cover escaping, Unicode, empty names, newline rejection,
 trivia and keyword boundaries.
 

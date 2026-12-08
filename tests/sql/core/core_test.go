@@ -191,7 +191,31 @@ func ExampleParse() {
 
 func TestRejectedSubset(t *testing.T) {
 	for _, text := range []string{
-		"SELECT FROM users", "SELECT id, FROM users", "SELECT id FROM", "SELECT id FROM users ORDER BY", "SELECT id FROM users WHERE id =", "SELECT * AS x FROM users", "SELECT id FROM users u", "SELECT id FROM users JOIN teams ON id = id", "SELECT id FROM users INNER JOIN teams", "SELECT id FROM users LIMIT 2", "SELECT id FROM users; SELECT id FROM teams", "SELECT id FROM users WHERE id = 1 AND id = 2", "SELECT `id` FROM users", "SELECT [id] FROM users", "SELECT 'unclosed FROM users", "SELECT id FROM users /* unclosed", "SELECT id FROM users WHERE id == 1", "SELECT id FROM users ORDER BY id,", "SELECT DISTINCT DISTINCT id FROM users", "SELECT t.* FROM users AS t", "SELECT -1 FROM users", "SELECT count(*) FROM users", "SELECT id", "SELECT id FROM users LEFT JOIN teams ON id = id", `SELECT "" FROM users`,
+		"SELECT FROM users",
+		"SELECT id, FROM users",
+		"SELECT id FROM",
+		"SELECT id FROM users ORDER BY",
+		"SELECT id FROM users WHERE id =",
+		"SELECT * AS x FROM users",
+		"SELECT id FROM users u",
+		"SELECT id FROM users JOIN teams ON id = id",
+		"SELECT id FROM users INNER JOIN teams",
+		"SELECT id FROM users LIMIT 2",
+		"SELECT id FROM users; SELECT id FROM teams",
+		"SELECT id FROM users WHERE id = 1 AND id = 2",
+		"SELECT `id` FROM users",
+		"SELECT [id] FROM users",
+		"SELECT 'unclosed FROM users",
+		"SELECT id FROM users /* unclosed",
+		"SELECT id FROM users WHERE id == 1",
+		"SELECT id FROM users ORDER BY id,",
+		"SELECT DISTINCT DISTINCT id FROM users",
+		"SELECT t.* FROM users AS t",
+		"SELECT -1 FROM users",
+		"SELECT count(*) FROM users",
+		"SELECT id",
+		"SELECT id FROM users LEFT JOIN teams ON id = id",
+		`SELECT "" FROM users`,
 	} {
 		t.Run(text, func(t *testing.T) {
 			whole := parse(t, text, false)

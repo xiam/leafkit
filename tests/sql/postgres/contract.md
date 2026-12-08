@@ -63,8 +63,10 @@ these boundaries and preserves the decoded lower-case name.
 identical, case-sensitive closing delimiter. Tags use ASCII
 `[A-Za-z_][A-Za-z_0-9]*`; empty tags are allowed. Contents can contain
 apostrophes, backslashes, newlines, Unicode and different dollar tags;
-there is no escaping or nested interpretation. NUL and unterminated or
-invalid delimiters are rejected. Non-ASCII tags are outside this fixed
+there is no escaping or nested interpretation. Once an opening delimiter
+matches, an unfinished dollar string uses `core.UnterminatedStringToken`
+and stops before NUL or final EOF. A partial or differently cased closer
+stays in the payload. Invalid opening tags are outside this fixed
 mode. `TestDollarSpellingValueAndReuse`, `TestDialectFixtures` and
 `TestRejectedDialectSyntax` verify these cases, including repeated tokens
 and partial closing-delimiter matches.
@@ -85,8 +87,11 @@ literal, matching `standard_conforming_strings = on`. Escape-prefixed and
 Unicode-prefixed strings, adjacent-string concatenation, non-ASCII bare
 names and general PostgreSQL lexical modes remain outside this example.
 `Scanner`, `Engine` and `TestDollarSpellingValueAndReuse` verify this mode
-and multiline output reparsing. Other quoting and comments retain the core
-lexical restrictions.
+and multiline output reparsing. An unfinished single-quoted string uses
+`core.UnterminatedStringToken` through final EOF, including any CR or LF.
+`TestQuoteEdits` and `TestQuoteBoundaries` in
+[quote_edit_test.go](../quote_edit_test.go) verify both unfinished string
+forms. Other quoting and comments retain the core lexical restrictions.
 
 ## Printing and input
 

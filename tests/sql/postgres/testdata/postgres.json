@@ -21,6 +21,6 @@
     "name": "unclosed tagged literal",
     "sql": "SELECT $tag$unclosed FROM users",
     "tree": "(sql:file (leafkit:error))",
-    "diagnostic": {"start": 0, "end": 31, "at": 7, "found": "$"}
+    "diagnostic": {"start": 0, "end": 31, "at": 7, "found": "$tag$unclosed FROM users"}
   }
 ]

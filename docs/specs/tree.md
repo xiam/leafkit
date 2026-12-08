@@ -54,12 +54,6 @@ The evaluator requirements below use fnlang at commit
 [fnlang eval.go](https://github.com/xiam/fnlang/blob/297310ba1f9a7b6269d660c2d348eba91d54573f/eval.go),
 [fnlang context/context.go](https://github.com/xiam/fnlang/blob/297310ba1f9a7b6269d660c2d348eba91d54573f/context/context.go)
 
-**Document form.** This page separates design principles, intended
-capabilities, and open design questions, following bytescan's specification
-status convention. A claim about existing behavior names the source.
-[bytescan v0.7.0, docs/specs/core-contract.md](https://github.com/xiam/bytescan/blob/v0.7.0/docs/specs/core-contract.md#status-convention),
-[bytescan v0.7.0, docs/writing.md](https://github.com/xiam/bytescan/blob/v0.7.0/docs/writing.md)
-
 ## Envelope and construction
 
 **Current contract.** The package is `github.com/xiam/leafkit/tree`. Its
@@ -371,8 +365,6 @@ including their child order and typed values.
 
 ## Open design questions
 
-**Open design question.** Exact public spellings remain open where the
-owner has given no separate naming decision. The
-[API inventory](../api.md#tree) distinguishes those choices from the
-selected tree semantics. Reuse across reparsed snapshots and any future
-in-place mutation model require separate contracts.
+**Open design question.** Exported names can change before v1.0. Reuse
+across reparsed snapshots and any future in-place mutation model require
+separate contracts.

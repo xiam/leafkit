@@ -26,21 +26,31 @@ const (
 // character, so SELECT$tag$ is a name, not SELECT followed by a dollar string.
 func Scanner(cur *cursor.Reader) *scan.Scanner {
 	word := func(r rune) bool { return lex.ASCIIWord(r) || r == '$' }
-	return core.Scanner(cur,
-		core.LexRule{Kind: scan.TokenType(LimitToken), Rule: lex.KeywordsIgnoreCaseWithGuard(word, "LIMIT")},
-		core.LexRule{Kind: scan.TokenType(DollarStringToken), Rule: dollarString()},
-		core.LexRule{Kind: scan.TokenType(DollarNameToken), Rule: lex.Sequence(base.Identifier(lex.ASCIIIdentifierStart, lex.ASCIIWord), lex.Literal("$"), lex.ZeroOrMore(lex.Rune(word)))},
-		core.LexRule{Kind: scan.TokenType(QuotedStringToken), Rule: base.QuotedMultiline('\'', '\'')})
+	rules := []core.LexRule{
+		{Kind: scan.TokenType(LimitToken), Rule: lex.KeywordsIgnoreCaseWithGuard(word, "LIMIT")},
+		{Kind: scan.TokenType(DollarStringToken), Rule: dollarString(false)},
+		{Kind: scan.TokenType(DollarNameToken), Rule: lex.Sequence(base.Identifier(lex.ASCIIIdentifierStart, lex.ASCIIWord), lex.Literal("$"), lex.ZeroOrMore(lex.Rune(word)))},
+	}
+	stringRules := core.StringRules(QuotedStringToken, true)
+	for i, rule := range stringRules {
+		if rule.Kind == scan.TokenType(core.UnterminatedStringToken) {
+			stringRules[i].Rule = lex.Choice(rule.Rule, dollarString(true))
+		}
+	}
+	return core.ScannerWithStrings(cur, stringRules, rules...)
 }
 
 // Each returned Rule captures only immutable progress. Neither partial input
 // nor a failed token mutates a shared closure. Payload text stays in Snapshot.
-func dollarString() scan.Rule {
+func dollarString(unfinished bool) scan.Rule {
 	var tag func(string) scan.Rule
 	var body func(string, int) scan.Rule
 	body = func(delimiter string, matched int) scan.Rule {
 		return func(s scan.Symbol) (scan.Rule, scan.State) {
 			if s.IsEOF() || s.Rune() == 0 {
+				if unfinished {
+					return lex.PushBack(1, scan.StateAccept) // exclude EOF or NUL
+				}
 				return nil, scan.StateReject
 			}
 			next := 0
@@ -50,6 +60,9 @@ func dollarString() scan.Rule {
 				next = 1
 			}
 			if next == len(delimiter) {
+				if unfinished {
+					return nil, scan.StateReject
+				}
 				return nil, scan.StateAccept
 			}
 			return body(delimiter, next), scan.StateContinue

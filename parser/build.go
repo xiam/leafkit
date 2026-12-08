@@ -299,6 +299,7 @@ func (s *Session[N]) construct(result *output, end Read) (N, error) {
 			live[piece.recipe.index] = true
 		}
 	})
+
 	plans := make([]buildPlan, len(s.recipes))
 	for i := len(s.recipes) - 1; i >= 0; i-- {
 		if !live[i] {
@@ -330,6 +331,7 @@ func (s *Session[N]) construct(result *output, end Read) (N, error) {
 			nodes[i] = node
 			continue
 		}
+
 		plan := plans[i]
 		fields := make([]Field[N], 0, len(plan.fields))
 		for _, field := range plan.fields {
@@ -338,6 +340,7 @@ func (s *Session[N]) construct(result *output, end Read) (N, error) {
 				Tokens: TokenRange{field.tokens.from(s.tokens)},
 			})
 		}
+
 		node, err := s.engine.build.Node(Build[N]{
 			Slot: r.slot, Kind: r.kind, Span: r.span, Fields: fields,
 			Tokens: TokenRange{plan.tokens},
@@ -347,6 +350,7 @@ func (s *Session[N]) construct(result *output, end Read) (N, error) {
 		}
 		nodes[i] = node
 	}
+
 	span := tree.Span{Source: s.sourceID, Start: s.start, End: end.Next.Byte}
 	root, err := s.engine.build.File(span, builtNodes(nodes, fileChildren), slices.Clone(end.Trailing))
 	if err != nil {

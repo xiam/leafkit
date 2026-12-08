@@ -31,6 +31,10 @@ of the shared core still apply, including required FROM and explicit AS.
 `NO_BACKSLASH_ESCAPES`. Double quotes delimit identifiers; single quotes
 delimit strings. Backslashes are ordinary characters. Backtick identifiers
 are nonempty, allow Unicode and doubled backticks, and exclude CR/LF.
+An unfinished backtick name uses `core.UnterminatedNameToken` up to
+CR, LF or final EOF. `TestQuoteEdits` and `TestQuoteBoundaries` in
+[quote_edit_test.go](../quote_edit_test.go) check that a doubled backtick
+stays inside the name.
 `mysql:backtick-name` decodes to a shared quoted `core.Lexeme`. Raw text and
 byte ranges still refer to the original immutable snapshot. Shared rules
 remain the core's bounded lexical subset; this does not extend its bare

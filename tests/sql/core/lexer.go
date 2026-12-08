@@ -15,6 +15,9 @@ const (
 	QuotedNameToken p.TokenKind = "sql:quoted-name"
 	StringToken     p.TokenKind = "sql:string"
 	NumberToken     p.TokenKind = "sql:number"
+
+	UnterminatedStringToken p.TokenKind = "sql:unterminated-string"
+	UnterminatedNameToken   p.TokenKind = "sql:unterminated-name"
 )
 
 // Keyword and Symbol produce the shared token namespace. Dialect-only kinds
@@ -32,6 +35,12 @@ type LexRule struct {
 // Scanner fixes ANSI-style quotes, doubled-quote escapes and ASCII bare names.
 // Extra rules are registered first. Each parse needs its own scanner/cursor.
 func Scanner(cur *cursor.Reader, extra ...LexRule) *scan.Scanner {
+	return ScannerWithStrings(cur, StringRules(StringToken, false), extra...)
+}
+
+// ScannerWithStrings replaces the single-quoted string rules for a dialect
+// that needs different boundaries. The remaining core rules are shared.
+func ScannerWithStrings(cur *cursor.Reader, stringRules []LexRule, extra ...LexRule) *scan.Scanner {
 	s := scan.NewWithCursor(cur)
 	for _, r := range extra {
 		s.MustAddRule(r.Kind, r.Rule)
@@ -43,7 +52,9 @@ func Scanner(cur *cursor.Reader, extra ...LexRule) *scan.Scanner {
 	}
 	s.MustAddRule(scan.TokenType(NameToken), base.Identifier(lex.ASCIIIdentifierStart, lex.ASCIIWord))
 	s.MustAddRule(scan.TokenType(QuotedNameToken), lex.Sequence(lex.Literal(`"`), lex.OneOrMore(lex.Choice(lex.Literal(`""`), lex.Rune(lex.RuneSet("\"\r\n").Not()))), lex.Literal(`"`)))
-	s.MustAddRule(scan.TokenType(StringToken), base.Quoted('\'', '\''))
+	for _, rule := range stringRules {
+		s.MustAddRule(rule.Kind, rule.Rule)
+	}
 	s.MustAddRule(scan.TokenType(NumberToken), lex.Sequence(lex.RuneRun(lex.ASCIIDigit), lex.Optional(lex.Sequence(lex.Literal("."), lex.RuneRun(lex.ASCIIDigit)))))
 	for _, sym := range []string{"<=", ">=", "<>", "!=", "=", "<", ">", ".", ",", "*", ";", "(", ")"} {
 		s.MustAddRule(scan.TokenType(Symbol(sym)), lex.Literal(sym))

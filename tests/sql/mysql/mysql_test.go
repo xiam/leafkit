@@ -169,7 +169,20 @@ func TestStraightJoinAndRanges(t *testing.T) {
 }
 func TestRejectedSyntax(t *testing.T) {
 	for _, text := range []string{
-		"SELECT id FROM users STRAIGHT_JOIN", "SELECT id FROM users STRAIGHT_JOIN teams ON", "SELECT id FROM users STRAIGHT_JOIN teams ON id =", "SELECT id FROM users STRAIGHT_JOIN JOIN teams ON id = id", "SELECT STRAIGHT_JOIN id FROM users", "SELECT id FROM users STRAIGHT_JOIN teams USING (id)", "SELECT id FROM users STRAIGHT_JOIN teams ON id = id AND id = id", "SELECT id FROM users LIMIT 2", "SELECT [id] FROM users", "SELECT `` FROM users", "SELECT `unclosed FROM users", "SELECT `a\nb` FROM users", "SELECT `a\rb` FROM users", "SELECT id FROM users; SELECT id FROM teams",
+		"SELECT id FROM users STRAIGHT_JOIN",
+		"SELECT id FROM users STRAIGHT_JOIN teams ON",
+		"SELECT id FROM users STRAIGHT_JOIN teams ON id =",
+		"SELECT id FROM users STRAIGHT_JOIN JOIN teams ON id = id",
+		"SELECT STRAIGHT_JOIN id FROM users",
+		"SELECT id FROM users STRAIGHT_JOIN teams USING (id)",
+		"SELECT id FROM users STRAIGHT_JOIN teams ON id = id AND id = id",
+		"SELECT id FROM users LIMIT 2",
+		"SELECT [id] FROM users",
+		"SELECT `` FROM users",
+		"SELECT `unclosed FROM users",
+		"SELECT `a\nb` FROM users",
+		"SELECT `a\rb` FROM users",
+		"SELECT id FROM users; SELECT id FROM teams",
 	} {
 		t.Run(text, func(t *testing.T) {
 			a, b := parse(t, text, false), parse(t, text, true)

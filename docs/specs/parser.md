@@ -31,10 +31,7 @@ when to resolve ambiguity. See `TestAmbiguousDeclarationResolution`.
 - Symbolic v0.1.0 has a `parserState` function and one-token `peek` in
   [`parser/parser.go`][sym-parser]. Its `parserStateOpen` delegates nesting
   to Go calls. [`lexer.Lexer.Next` and `Token.Pos`][sym-lexer] expose a
-  positioned EOF token and 1-based lines with 0-based rune columns. The
-  [scanner port][sym-port] bridges scanner EOF and the old lexer API. The
-  [span follow-up][sym-span] removes `spanFrom`'s use of the next token
-  while keeping the integer/float lookahead in `expectNumberNode`.
+  positioned EOF token and 1-based lines with 0-based rune columns.
   Successful matches carry their own end positions.
 - Symbolic v0.1.0's [calculator][sym-calc] shows a more demanding case.
   `advance` skips layout and stores EOF position separately. `expr`,
@@ -54,9 +51,61 @@ when to resolve ambiguity. See `TestAmbiguousDeclarationResolution`.
 [bs-stack]: https://github.com/xiam/bytescan/blob/v0.7.0/modes/stack.go
 [sym-parser]: https://github.com/xiam/symbolic/blob/v0.1.0/parser/parser.go
 [sym-lexer]: https://github.com/xiam/symbolic/tree/v0.1.0/lexer
-[sym-port]: https://github.com/xiam/symbolic/commit/61577fd1001dad57e2ee669eb3b1a05990efb48a
-[sym-span]: https://github.com/xiam/symbolic/commit/f94e63b81c87d2bccc2c515c25fe6a54fbf8082c
 [sym-calc]: https://github.com/xiam/symbolic/blob/v0.1.0/_example/calc/parser.go
+
+## Editable buffers
+
+**Current contract.** `OpenEdit` opens one UTF-8 buffer and parses the entire
+initial text as final input. Its `EditBinding` receives a `Snapshot` and supplies
+a configured engine, a fresh complete `Source` and the initial parser state.
+The binding uses the exact snapshot bytes and ID, starts at byte zero and
+gives parser-created spans and snapshot-backed values those same coordinates.
+A reusable engine is suitable when its factories can build for any snapshot.
+Use the existing callback purity and read-only node contracts.
+
+`EditSession.Current` returns one `EditResult` with a revision, snapshot, root
+and diagnostics. `Apply` takes a base revision, a half-open byte range and
+replacement text. It checks the base against the current revision, then
+requires `0 <= Start <= End <= len(text)` with both offsets at UTF-8 code point
+boundaries. Replacement text must be valid UTF-8. Empty ranges insert and
+empty replacements delete. Offsets count bytes, including at the end of the
+buffer. A byte-identical replacement returns the current result without
+parsing or changing its identity.
+
+Each changed buffer receives a fresh process-local revision and
+`tree.SourceID`, including when reverse edits restore earlier bytes. Compare
+revision values for equality. They are opaque, local to the running process
+and distinct across sessions. The parser reserves the `leafkit:edit:` source
+ID prefix for these snapshots. Node IDs describe the built tree for one
+parse. There is no cross-revision identity guarantee.
+
+`Apply` parses the full candidate and publishes all four result components
+together on success. Incomplete or malformed syntax yields the usual parser
+tree and diagnostics. `Diagnostics` reports recoveries in construction order,
+including entries handled by a custom error factory. A shared recovery node
+in an ambiguity forest is constructed once. The diagnostic accessor returns
+detached data, including nested token and trivia slices. A stale base, invalid
+range, invalid UTF-8 or operational failure returns an error and a zero result.
+`Current` still returns the previous publication. An input pause is an
+operational failure for a complete revision. Callback side effects are outside
+the publication guarantee.
+
+Keep an `EditResult` or its `Snapshot` alongside an old root to resolve the
+root's spans. `Snapshot.Slice` checks the snapshot ID and byte bounds and
+returns the original bytes as a string. `Snapshot.Lookup` supplies a byte copy
+for `tree.Positions` and other `tree.SourceLookup` callers. A snapshot stays
+usable while the caller retains it, including after the session is discarded.
+The session holds the latest result and maintains no revision history.
+
+An opened session is used by pointer. Concurrent `Current` calls see whole
+publications, including while `Apply` parses. Concurrent edits serialize and
+recheck the base once they can run. A binding and its callbacks must never
+reenter `Apply` on that session. Coordinate any callback state shared across
+sessions under the existing engine contract. The append-only `Engine.Start`
+and `Session.Run` continue to use the streaming contract below.
+
+See `TestEditFailureKeepsPublication`, `TestEditPublishesAtomically`,
+`TestSQLEditRevisions` and the [consumer guide](../sql-example.md#edit-a-select-buffer).
 
 ## Tokens, layout and replay
 
@@ -475,7 +524,7 @@ otherwise valid request returns its error through `ErrSource`.
 Resource and factory failures retain `ErrLimit` and `ErrBuild`.
 See `TestComputedRequestErrors` and `TestComputedRequestPollingWorkBudget`.
 
-### Composing the paper helpers
+### Extending grammars, normalized words and line checks
 
 **Current contract.** To extend a grammar, copy its rule map and replace
 selected rules before calling `Configure`. A reused `Ref` resolves by name
@@ -484,8 +533,9 @@ override calls it. To normalize a word, a program step checks the token
 kind and compares the original text with the consumer's normalization.
 To check a physical line without taking a token, use `At(OnSameLine(pattern))`
 or a program step that inspects `Look.Token.BreakBefore` and
-`Look.End`. `TestPaperHelperCompositions` exercises these forms.
-The proposed convenience names were `Extend`, `WordAs` and `SameLine`.
+`Look.End`. `TestPaperHelperCompositions` exercises these forms. The
+examples on this page write these three compositions as `Extend`, `WordAs`
+and `SameLine`. Those are shorthand, not exported functions.
 
 ## Reductions and tree construction
 
@@ -734,7 +784,7 @@ The generalized session holds the input from the initial mark while
 alternatives need replay. The retention limit applies to that extent.
 `Descriptors` bounds tabulated calls and `ForestEdges` bounds result,
 alternative and failure edges. Deterministic subrules run in bounded turns
-using the original VM. A temporary shortage preserves waiting
+using the deterministic VM. A temporary shortage preserves waiting
 continuations. Retrying with no additional input leaves the work
 budget unchanged. Limits and callback contract errors are fatal.
 See `TestChartPollingForInputPreservesWorkBudget`,
@@ -986,7 +1036,8 @@ The [grammar guide](../writing-a-grammar.md) links to the runnable bytescan
 reference grammars. Their tests check complete trees, diagnostics and
 evaluation or printing from sealed and streamed input.
 
-These consumer fragments use current calls and proposed extensions.
+These consumer fragments use current calls and the shorthand compositions
+`Extend`, `WordAs` and `SameLine`.
 The JSON and line-format oracles are in `tests/parser_oracles_test.go`.
 The expression and statement oracles are in `tests/expressions_test.go`.
 Broken-input oracles are in `tests/recovery_oracles_test.go`.
@@ -1376,47 +1427,39 @@ tokens and `Insert`), contextual words (`Word`), named parts (`Bind`), trivia (`
 scoped lexical requests (`Lex`, `WithLex`), statement resynchronization (`Recover`),
 and indentation (the `Indentation` request). The
 [reference grammars](../writing-a-grammar.md#more-reference-grammars)
-exercise these facilities. The [foundation audit](foundation.md) links
-the tests for computed requests and the paper helper compositions.
+exercise these facilities.
 
-## Six-language paper check
+## Design examples for six languages
 
-**Design record.** These are the accepted paper traces. They combine
-current primitives and intended helpers. The
-[as-built foundation audit](foundation.md) identifies the implemented
-evidence and which traces still depend on planned API. The traces make
-no language compatibility claim.
+**Intended capability.** Each row sketches how a consumer grammar can
+express one hard construct of a real language with the primitives on this
+page. The rows make no language compatibility claim. Language-specific rules
+and compatibility tests belong to the consumer. `Extend`, `WordAs` and
+`SameLine` are the shorthand compositions described in
+[Extending grammars, normalized words and line checks](#extending-grammars-normalized-words-and-line-checks).
+Descriptions of real-language behavior below are derived from the linked
+specifications and reference implementations.
 
-These are grammar obligations checked on paper. The child numbers identify
-the implementation rows in the v0.1 milestone. **5** supplies the common
-tree, **7** the core production and token-source API, **8** the expression
-operators, **9** recovery and legal terminator insertion, **10** generalized
-choice and filters, and **11** the bytescan adapter or its consumer-hook
-contract. Child **12** exercises the underlying capabilities in reference
-grammars. Language-specific rules and compatibility tests belong to later
-consumer work. Descriptions of real-language behavior below are derived
-from the linked specifications and reference implementations.
-
-| Language and construct | Proposed API and trace | Building children |
-| --- | --- | --- |
-| Go — inserted semicolons | `Request{Goal: "go", Layout: Lines}` selects a source policy that tests the last significant token at physical newline or EOF. It emits a zero-width semicolon before advancing to the next significant token. `Tok(Kind(";"))` takes explicit and inserted semicolons. `Opt(Tok(Kind(";")))` applies only where the grammar immediately requires the permitted `)` or `}` closer. | **7**, **11** |
-| Go — `if x == T{}` and typed composite literals | Use a distinct `Ref("control-expr")` whose `Expr` atom excludes an unparenthesized named-type composite literal at the control-clause level. It parses `x == T` and leaves `{` to `Ref("block")`. A parenthesized atom calls `Ref("expr")`, which includes the literal arm, as in `if x == (T{}) {}`. Use `Recover` when the enclosing statement cannot be completed. | **7**, **8**, **9** |
-| Go — indexing, slicing and type arguments | Use `Expr` with a postfix `Operator` for `[`, with `Tail` choosing the slice, index or type-argument form up through `]`. A neutral one-expression bracket form can leave the index-versus-instantiation question to semantic analysis, or a consumer can use `Choose` with `All` to keep distinct full-span bracket recipes and filter with type information. Bind the bracket result under the enclosing suffix. | **7**, **8**, **10** |
-| Python — indentation, blank lines and bracket suppression | A file uses `Request{Layout: Indentation}`. `Seq(Tok(Kind("newline")), Tok(Kind("indent")), Many(Ref("stmt")), Tok(Kind("dedent")))` owns suite delimiters. Bracketed productions apply `Lex(Request{Layout: Joined}, Ref("bracket-contents"))` through their closer. The source restores logical layout from its saved indent stack, handles explicit continuation and blank lines, and emits `Invalid` for invalid dedent. `Recover` can stop at a dedent and leave it for the suite. | **7**, **9**, **11** |
-| Python — soft keywords and pattern matching | `Tok(Word("match"))` and `Tok(Word("case"))` select keyword uses at suite sites while `Tok(Kind("word"))` still admits identifiers elsewhere. Distinguish an assignment such as `match = 1` from a compound header with `Choose` over full header productions and a deliberate commitment rule. With long shared prefixes use `All` and let the colon and suite constrain the branch. Pattern guards and alternation can use ordinary `Seq` and `Expr` over a separate pattern rule. | **7**, **8**, **10** |
-| Python — nested f-string replacements | A source goal for f-string text recognizes literal chunks and replacement openers, including escaped braces. `Lex` changes to expression input within a replacement. Named calls handle nested f-strings, bracketed expressions and format-specifier fields. The format-tail request resumes only at the enclosing replacement boundary. `WithLex` can pass the quote and delimiter profile from the opener; saved source mode and parser frames survive `NeedInput`. | **7**, **8**, **11** |
-| JavaScript — regular expression versus division | An atom uses `Lex(Request{Goal: "regexp"}, Tok(Kind("regexp")))` when the grammar expects an expression start. A division `Operator` at the continuation site has a `Goal` for `division`. The engine reads the same mark again if the goal changes. Slash recognition, character classes and escape rules belong to the lexer. | **7**, **8**, **11** |
-| JavaScript — template strings with nested expressions | Scope `Lex` to read a template head in expression position. Call the expression grammar for the substitution. The enclosing template frame requests the template-tail goal when that expression returns, so a top-level substitution `}` can become part of the middle or tail token. Nested object braces stay with the expression grammar, and a nested template gets its own frame. Repeat only a middle followed by a substitution. | **7**, **8**, **11** |
-| JavaScript — automatic semicolon insertion and restricted productions | Use a continuation grammar that consumes a legal continuation before considering insertion, as with `a\n(b)` as a call. At a grammar-owned terminator site use `Choose` with `First` over explicit `Tok(Kind(";"))` and `Insert(Kind(";"), allowed)`, where the consumer checks the rejected continuation's look event, `BreakBefore`, `}` or EOF. `SameLine` guards a return operand. A postfix update operator uses `OnSameLine(Kind("++"))` or `OnSameLine(Kind("--"))` so the line restriction is checked before consuming the operator. Separate productions cover the do-while terminator and exclude forbidden insertion in empty statements and `for` headers. The next statement can replay under its own regexp goal. | **7**, **8**, **9**, **11** |
-| TypeScript — `a < b > (c)` | `Extend` the JavaScript grammar with an expression choice. One `All` arm uses a generic-call production with `Lex` on type arguments and requires the call suffix. The other uses relational infix `Operator` values. Each arm returns a full-span expression. Apply the consumer's TypeScript parse rule at an admissible follow token or use `ChoiceSpec.Filter` on the completed candidate. The reference syntax can select a single interpretation even when the composed grammar retains both for analysis. | **7**, **8**, **10**, **11** |
-| TypeScript — arrow functions versus parentheses | In the derived assignment grammar use `Choose` with `All` for a parenthesized expression versus a parameter list followed by `SameLine()`, `Tok(Kind("=>"))` and a body. The `=>` suffix can reject the expression arm at the enclosing continuation. An annotation on a parameter belongs only to the arrow recipe. A TSX profile can supply a separate JSX goal and require its source-specific generic-arrow discriminator in the generic arm. | **7**, **8**, **10**, **11** |
-| TypeScript — lexical steering with simultaneous readings | Keep both arms over `f<A<B>>(x)` while comparing the extended grammar with its JavaScript base. At the same source byte the generic arm's `Lex(Request{Goal: "type"}, Ref("type-arguments"))` reads two closing `>` tokens. The other arm's shift `Operator.Goal` reads one `>>` token. `Choose` with `All` continues both to the same physical end, covering a generic call and the relational expression `(f < A) < (B >> (x))`. The requests and checkpoint identities prevent premature merging. A TypeScript compatibility consumer uses its completed candidate or follow-context filter to retain the compiler's reading. | **7**, **8**, **10**, **11** |
-| SQL — non-reserved words | A PostgreSQL-profile lexer yields unquoted word tokens. `Tok(WordAs("filter", fold))` tests the word in the aggregate suffix while `filter` can be a column name. A name rule uses `Tok(Kind("word"))` with `Not` or `Guard` for the dialect's forbidden words in that exact name position. Quoted identifiers have their own kind. Full clause arms allow lookahead through a distinguishing suffix when the first word can name a column. | **7**, **11** |
-| SQL — case folding and CASE expressions | `WordAs` uses the dialect's normalization, retains original text, and never folds a quoted identifier through the unquoted word matcher. A `Make` with named `Bind` fields reads optional test, `Many` of `WHEN` arms, optional `ELSE`, then `END`. A nested arm can `Ref("expr")` and reuse the dialect's operator table. | **7**, **8** |
-| SQL — dialects and quoted token forms | `Extend` replaces the query, clause or atom rule for a dialect while preserving shared expression and statement rules. Ship it with a matching source profile. A PostgreSQL string atom can issue `Lex` or `WithLex` for a dollar-quoted body with a captured delimiter. The body hook keeps the actual delimiter in the checkpoint and consumes internal punctuation as body text. A different dialect can leave that production absent. | **7**, **11** |
-| Ruby — queued heredocs, indentation and interpolation | The consumer binds opener data on the command header and uses `Update` to add the delimiter, quoting and indentation policy to immutable queue state. After the header newline, `WithLex` passes the first pending delimiter and body profile. The next body rule handles chunks, interpolation by named call, and terminator. A body can advance to the next queued delimiter. Checkpoints include any source-owned pending delimiter or layout data. Bind header references and ordered bodies on the command or enclosing expression reduction, then let `Builders.Node` link them by ordinal. Each read advances physically or emits a finite virtual marker. Replay does not move the live cursor back over the command header. | **7**, **11** |
-| Ruby — local name versus receiverless call | Carry immutable lexical scope in `State`. A chosen assignment production uses `Update` to record its local at the language's declaration point, and `Scope` restores the outer state at scope exit. A `Guard` on a bare name or an `All` filter consults the state visible at the occurrence. A later assignment cannot retroactively affect a branch's earlier occurrence. Consumers supply Ruby's exact scope and declaration rules. | **7**, **10** |
-| Ruby — command calls and block binding | Use separate named command, argument and block rules. In `outer inner { ... }` and `outer inner do ... end`, the braces attach to the inner call and `do ... end` attaches to the outer call. `Choose` with `All` can first preserve attachment alternatives in a permissive grammar. A `Guard` or completed-candidate filter encoded by the consumer enforces the brace versus `do` attachment restriction. `SameLine` and a scoped lexical goal can distinguish applicable command-argument contexts. | **7**, **8**, **10**, **11** |
+| Language and construct | Approach |
+| --- | --- |
+| Go — inserted semicolons | `Request{Goal: "go", Layout: Lines}` selects a source policy that tests the last significant token at physical newline or EOF. It emits a zero-width semicolon before advancing to the next significant token. `Tok(Kind(";"))` takes explicit and inserted semicolons. `Opt(Tok(Kind(";")))` applies only where the grammar immediately requires the permitted `)` or `}` closer. |
+| Go — `if x == T{}` and typed composite literals | Use a distinct `Ref("control-expr")` whose `Expr` atom excludes an unparenthesized named-type composite literal at the control-clause level. It parses `x == T` and leaves `{` to `Ref("block")`. A parenthesized atom calls `Ref("expr")`, which includes the literal arm, as in `if x == (T{}) {}`. Use `Recover` when the enclosing statement cannot be completed. |
+| Go — indexing, slicing and type arguments | Use `Expr` with a postfix `Operator` for `[`, with `Tail` choosing the slice, index or type-argument form up through `]`. A neutral one-expression bracket form can leave the index-versus-instantiation question to semantic analysis, or a consumer can use `Choose` with `All` to keep distinct full-span bracket recipes and filter with type information. Bind the bracket result under the enclosing suffix. |
+| Python — indentation, blank lines and bracket suppression | A file uses `Request{Layout: Indentation}`. `Seq(Tok(Kind("newline")), Tok(Kind("indent")), Many(Ref("stmt")), Tok(Kind("dedent")))` owns suite delimiters. Bracketed productions apply `Lex(Request{Layout: Joined}, Ref("bracket-contents"))` through their closer. The source restores logical layout from its saved indent stack, handles explicit continuation and blank lines, and emits `Invalid` for invalid dedent. `Recover` can stop at a dedent and leave it for the suite. |
+| Python — soft keywords and pattern matching | `Tok(Word("match"))` and `Tok(Word("case"))` select keyword uses at suite sites while `Tok(Kind("word"))` still admits identifiers elsewhere. Distinguish an assignment such as `match = 1` from a compound header with `Choose` over full header productions and a deliberate commitment rule. With long shared prefixes use `All` and let the colon and suite constrain the branch. Pattern guards and alternation can use ordinary `Seq` and `Expr` over a separate pattern rule. |
+| Python — nested f-string replacements | A source goal for f-string text recognizes literal chunks and replacement openers, including escaped braces. `Lex` changes to expression input within a replacement. Named calls handle nested f-strings, bracketed expressions and format-specifier fields. The format-tail request resumes only at the enclosing replacement boundary. `WithLex` can pass the quote and delimiter profile from the opener; saved source mode and parser frames survive `NeedInput`. |
+| JavaScript — regular expression versus division | An atom uses `Lex(Request{Goal: "regexp"}, Tok(Kind("regexp")))` when the grammar expects an expression start. A division `Operator` at the continuation site has a `Goal` for `division`. The engine reads the same mark again if the goal changes. Slash recognition, character classes and escape rules belong to the lexer. |
+| JavaScript — template strings with nested expressions | Scope `Lex` to read a template head in expression position. Call the expression grammar for the substitution. The enclosing template frame requests the template-tail goal when that expression returns, so a top-level substitution `}` can become part of the middle or tail token. Nested object braces stay with the expression grammar, and a nested template gets its own frame. Repeat only a middle followed by a substitution. |
+| JavaScript — automatic semicolon insertion and restricted productions | Use a continuation grammar that consumes a legal continuation before considering insertion, as with `a\n(b)` as a call. At a grammar-owned terminator site use `Choose` with `First` over explicit `Tok(Kind(";"))` and `Insert(Kind(";"), allowed)`, where the consumer checks the rejected continuation's look event, `BreakBefore`, `}` or EOF. `SameLine` guards a return operand. A postfix update operator uses `OnSameLine(Kind("++"))` or `OnSameLine(Kind("--"))` so the line restriction is checked before consuming the operator. Separate productions cover the do-while terminator and exclude forbidden insertion in empty statements and `for` headers. The next statement can replay under its own regexp goal. |
+| TypeScript — `a < b > (c)` | `Extend` the JavaScript grammar with an expression choice. One `All` arm uses a generic-call production with `Lex` on type arguments and requires the call suffix. The other uses relational infix `Operator` values. Each arm returns a full-span expression. Apply the consumer's TypeScript parse rule at an admissible follow token or use `ChoiceSpec.Filter` on the completed candidate. The reference syntax can select a single interpretation even when the composed grammar retains both for analysis. |
+| TypeScript — arrow functions versus parentheses | In the derived assignment grammar use `Choose` with `All` for a parenthesized expression versus a parameter list followed by `SameLine()`, `Tok(Kind("=>"))` and a body. The `=>` suffix can reject the expression arm at the enclosing continuation. An annotation on a parameter belongs only to the arrow recipe. A TSX profile can supply a separate JSX goal and require its source-specific generic-arrow discriminator in the generic arm. |
+| TypeScript — lexical steering with simultaneous readings | Keep both arms over `f<A<B>>(x)` while comparing the extended grammar with its JavaScript base. At the same source byte the generic arm's `Lex(Request{Goal: "type"}, Ref("type-arguments"))` reads two closing `>` tokens. The other arm's shift `Operator.Goal` reads one `>>` token. `Choose` with `All` continues both to the same physical end, covering a generic call and the relational expression `(f < A) < (B >> (x))`. The requests and checkpoint identities prevent premature merging. A TypeScript compatibility consumer uses its completed candidate or follow-context filter to retain the compiler's reading. |
+| SQL — non-reserved words | A PostgreSQL-profile lexer yields unquoted word tokens. `Tok(WordAs("filter", fold))` tests the word in the aggregate suffix while `filter` can be a column name. A name rule uses `Tok(Kind("word"))` with `Not` or `Guard` for the dialect's forbidden words in that exact name position. Quoted identifiers have their own kind. Full clause arms allow lookahead through a distinguishing suffix when the first word can name a column. |
+| SQL — case folding and CASE expressions | `WordAs` uses the dialect's normalization, retains original text, and never folds a quoted identifier through the unquoted word matcher. A `Make` with named `Bind` fields reads optional test, `Many` of `WHEN` arms, optional `ELSE`, then `END`. A nested arm can `Ref("expr")` and reuse the dialect's operator table. |
+| SQL — dialects and quoted token forms | `Extend` replaces the query, clause or atom rule for a dialect while preserving shared expression and statement rules. Ship it with a matching source profile. A PostgreSQL string atom can issue `Lex` or `WithLex` for a dollar-quoted body with a captured delimiter. The body hook keeps the actual delimiter in the checkpoint and consumes internal punctuation as body text. A different dialect can leave that production absent. |
+| Ruby — queued heredocs, indentation and interpolation | The consumer binds opener data on the command header and uses `Update` to add the delimiter, quoting and indentation policy to immutable queue state. After the header newline, `WithLex` passes the first pending delimiter and body profile. The next body rule handles chunks, interpolation by named call, and terminator. A body can advance to the next queued delimiter. Checkpoints include any source-owned pending delimiter or layout data. Bind header references and ordered bodies on the command or enclosing expression reduction, then let `Builders.Node` link them by ordinal. Each read advances physically or emits a finite virtual marker. Replay does not move the live cursor back over the command header. |
+| Ruby — local name versus receiverless call | Carry immutable lexical scope in `State`. A chosen assignment production uses `Update` to record its local at the language's declaration point, and `Scope` restores the outer state at scope exit. A `Guard` on a bare name or an `All` filter consults the state visible at the occurrence. A later assignment cannot retroactively affect a branch's earlier occurrence. Consumers supply Ruby's exact scope and declaration rules. |
+| Ruby — command calls and block binding | Use separate named command, argument and block rules. In `outer inner { ... }` and `outer inner do ... end`, the braces attach to the inner call and `do ... end` attaches to the outer call. `Choose` with `All` can first preserve attachment alternatives in a permissive grammar. A `Guard` or completed-candidate filter encoded by the consumer enforces the brace versus `do` attachment restriction. `SameLine` and a scoped lexical goal can distinguish applicable command-argument contexts. |
 
 Language references by row group.
 
@@ -1427,8 +1470,8 @@ Language references by row group.
   [restricted productions for return][ecma-return].
 - TypeScript 5.9.3. [Parser source][ts-parser] and [scanner source][ts-scanner].
   Compare `parseTypeArgumentsInExpression`, `isParenthesizedArrowFunctionExpression`
-  and `reScanGreaterToken`. The shifted and split readings in the paper
-  check are a union grammar exercise.
+  and `reScanGreaterToken`. The shifted and split readings above
+  are a union grammar exercise.
 - PostgreSQL 18. [Keyword categories][sql-keywords] and
   [lexical structure][sql-lex].
 - Ruby 3.4. [Literals and heredocs][ruby-lit], [local assignment][ruby-assign]
@@ -1469,30 +1512,7 @@ tokens and layout transitions, same-byte different-goal replay, and
 malformed inputs with valid statements between errors. Compare identity
 sharing within each result, since independently parsed IDs differ.
 
-## Owner decisions
+## Scope
 
-The table preserves the original parser design alternatives and
-recommendations. For current behavior and separately recorded owner
-decisions, see the [API inventory](../api.md#parser) and
-[foundation audit](foundation.md).
-
-| Decision | Options and consequences | Recommendation |
-| --- | --- | --- |
-| Package, exported symbols and reserved strings | A. Separate `parser`, `tree` and adapter package, using the illustrative spellings here. B. Rename or move before APIs are implemented. A common package reduces import names but risks coupling handmade trees to parsing. Choices include the grammar start/configure names, source events and parser policy names, `file` slot and recovery terminology. | A. Review the exported names with the corresponding implementation. |
-| Lexer checkpoint form | A. Use immutable replay marks and requests. Implement sources with restartable cursors, hooks or buffering. B. Expose mutable `Save`/`Restore` handles with explicit release, placing replay scheduling and ownership in the engine. C. Offer monotone sources alone and restrict ambiguity to one token stream. | A. It expresses conflicting lexical requests and preserves a fixed-stream wrapper for simpler consumers. C leaves the simultaneous-steering paper case uncovered. |
-| Layout placement | A. Keep lexical layout policy in a replayable source, with grammar scopes and a physical break signal. B. Move indentation and statement insertion policies into the engine. | A. Keep `Insert` for grammar-specific legal omissions and source insertion for lexical policies such as Go's. Python suites and JavaScript restricted productions need layout in the first foundation. |
-| Choice and commitment | A. Expose all three policies with local choice scope, declaration order and an explicit prefix cap for `First`. B. Require explicit cut for early commitment and make ordered choice retry longer. C. Use one generalized strategy for every choice. | A. This retains a separate deterministic path and makes the retry boundary visible. B gives more backtracking control and can retain source for longer. C increases the core path's cost and complexity. |
-| Recursion and state | A. Reject structural zero-yield cycles, provide operator loops, and allow productive chart recursion in declarative `All` components. Require honest state keys and bounded hand steps. B. Limit all recursion to consuming prefixes plus operator loops. C. Accept arbitrary zero-progress recursion under a global cap. | A. B still handles deterministic expression chains but needs an alternate production normal form for the ambiguous binary oracle. C can reject valid finite input merely because an infinite family was explored first. |
-| Filtering and effects | A. Pure parse-time filters over branch-local summaries, with full-tree selection after publication where needed. B. Only resolve after building the forest. C. Invoke arbitrary user actions with external transactions. | A. It supports context that determines future syntax, without requiring irreversible side effects to roll back. Keep the consumer's option to inspect a retained forest. |
-| Published ambiguity and typed factories | A. Use ordered reserved nodes and slot-specific builder callbacks. Allow explicit grouping nodes in a highly ambiguous structural grammar. B. Expose a separate packed-forest API the consumer converts to trees. C. Enumerate all roots in the public tree. | A. It preserves the common tree contract and supports narrow slots. B would need another API and traversal model. C can grow exponentially even with cubic recognition. |
-| Recovery fallback | A. Make structure-aware recovery explicit, with a deterministic file fallback and separate fatal errors. B. Return partial roots plus fatal errors or stop on the first syntax error. | A. It preserves a tree for finite malformed inputs within source and resource contracts and identifies explicit recovery ownership. |
-
-**Merge gate.** The paper check proposes a path for every required
-construct and section. It depends on owner approval of the choices
-above and on the implementation children delivering their named
-capabilities. If the owner selects an alternative that leaves a row
-or required section unsupported, record the gap and its replacement
-plan here. The owner must explicitly accept each such scope gap or
-the design must cover it before merging. Language implementations,
-lossless write-back, generated parsers and incremental reparse remain
-outside this milestone.
+Language implementations, lossless write-back, generated parsers and
+incremental reparse are not provided.

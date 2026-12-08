@@ -52,6 +52,7 @@ func (c *chart[N]) programMove(cell *chartCell, rule site, label string, value c
 				return
 			}
 		}
+
 		child := c.call(key)
 		// A Go step can observe all captures. Wait for the packed child
 		// to settle before offering a view to the resumption callback.
@@ -63,6 +64,7 @@ func (c *chart[N]) programMove(cell *chartCell, rule site, label string, value c
 				}
 				return
 			}
+
 			for _, result := range stableChartResults(child.results) {
 				if move.bind != "" {
 					result.out = chartCapture(move.bind, result)
@@ -85,6 +87,7 @@ func (c *chart[N]) programMove(cell *chartCell, rule site, label string, value c
 				request: cell.key.request, commit: value.end != cell.key.point || value.cost != 0,
 			})
 		}
+
 		if rule.states[label].Control == nil {
 			reject(read)
 		} else {

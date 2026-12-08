@@ -104,6 +104,7 @@ func (s *Session[N]) runChart() (N, Status, error) {
 			return s.root, Paused, nil
 		}
 	}
+
 	for c.err == nil {
 		if c.head < len(c.agenda) {
 			if !c.charge() {
@@ -115,6 +116,7 @@ func (s *Session[N]) runChart() (N, Status, error) {
 			job()
 			continue
 		}
+
 		c.agenda, c.head = c.agenda[:0], 0
 		if c.settle() {
 			continue
@@ -129,12 +131,14 @@ func (s *Session[N]) runChart() (N, Status, error) {
 			c.err = grammarError("cyclic dependency through an ordered or observing rule")
 			break
 		}
+
 		status := c.finishFile()
 		if status == Paused && c.err == nil {
 			return s.root, Paused, nil
 		}
 		break
 	}
+
 	s.finish(c.err)
 	return s.root, Done, s.err
 }

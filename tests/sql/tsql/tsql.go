@@ -82,9 +82,7 @@ func Grammar() p.Grammar {
 // Scanner adds bracket names and bounded modifier keywords before core rules.
 // ANSI double-quoted identifiers assume QUOTED_IDENTIFIER ON.
 func Scanner(cur *cursor.Reader) *scan.Scanner {
-	brackets := lex.Sequence(lex.Literal("["),
-		lex.OneOrMore(lex.Choice(lex.Literal("]]"), lex.Rune(lex.RuneSet("]\r\n").Not()))), lex.Literal("]"))
-	rules := []sql.LexRule{{Kind: scan.TokenType(BracketNameToken), Rule: brackets}}
+	rules := sql.QuotedNameRules(BracketNameToken, '[', ']')
 	for _, token := range []p.TokenKind{TopToken, WithToken, TiesToken, PercentToken} {
 		word := strings.TrimPrefix(string(token), "tsql:")
 		rules = append(rules, sql.LexRule{Kind: scan.TokenType(token), Rule: lex.KeywordsIgnoreCaseWithGuard(lex.ASCIIWord, word)})

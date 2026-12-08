@@ -16,13 +16,12 @@ status labels on substantive statements.
   scope, and annotations.
 - [Parser engine](parser.md) specifies the token source, grammar steps,
   deterministic parsing, expression operators, recovery, packed
-  ambiguity, branch-local state, and computed lexical requests.
+  ambiguity, branch-local state, computed lexical requests, and
+  whole-buffer editing.
 - [bytescan adapter](adapter.md) specifies scanner integration, replay,
   trivia, layout and partial input.
 - [SQL composition example](sql.md) maps shared and dialect syntax, bounded
   translation and benchmark checks to caller tests.
-- [As-built parser foundation](foundation.md) maps the paper check to
-  tested behavior and intended capabilities.
 
 The [grammar guide](../writing-a-grammar.md) links to runnable reference
 grammars that exercise these contracts.

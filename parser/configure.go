@@ -53,6 +53,7 @@ func Configure[N tree.Node](g Grammar, build Builders[N], limits Limits) (*Engin
 			return any(&ErrorNode{errorLeaf: tree.NewError(problem.Span, "unexpected input"), slot: slot, problem: problem}).(N), nil
 		}
 	}
+
 	limits, err := checkLimits(limits)
 	if err != nil {
 		return nil, err
@@ -80,10 +81,12 @@ func Configure[N tree.Node](g Grammar, build Builders[N], limits Limits) (*Engin
 		}
 		c.named[name] = index
 	}
+
 	generalized := c.generalizedSites()
 	if err := c.checkProgress(generalized); err != nil {
 		return nil, err
 	}
+
 	start := c.named[g.Start]
 	if len(generalized) != 0 && generalized[start] && build.Ambiguity == nil {
 		_, supportsDefault := any((*tree.Ambiguity)(nil)).(N)
@@ -100,6 +103,7 @@ func Configure[N tree.Node](g Grammar, build Builders[N], limits Limits) (*Engin
 			}
 		}
 	}
+
 	return &Engine[N]{
 		start: start, named: c.named, sites: c.sites, request: g.Default,
 		build: build, limits: limits, generalized: generalized,
@@ -218,6 +222,7 @@ func checkDefinition(d *definition, named map[string]Rule) error {
 		case (choice.Policy == All || choice.Filter != nil) && choice.Slot == "":
 			return grammarError("a packed or filtered choice requires a slot")
 		}
+
 		if choice.Slot != "" {
 			for _, child := range d.children {
 				if arm := child.definition; arm != nil && arm.kind == makeRule && arm.name != choice.Slot {
