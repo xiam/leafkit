@@ -102,6 +102,11 @@ type Session[N tree.Node] struct {
 	err          error
 	done         bool
 	chart        *chart[N]
+	outputSlab   []output
+	recipeSlab   []recipe
+	failureSlab  []failure
+	exprSlab     []expressionFrame
+	noSlab       bool
 }
 
 // Start opens a fresh session on src with an immutable consumer state.
@@ -186,6 +191,10 @@ func (s *Session[N]) finish(err error) {
 	s.fileScan = nil
 	s.chart = nil
 	s.peek = peek{}
+	s.outputSlab = nil
+	s.recipeSlab = nil
+	s.failureSlab = nil
+	s.exprSlab = nil
 }
 
 func (s *Session[N]) floor() int {
@@ -243,7 +252,7 @@ func (s *Session[N]) look(read Read) Look {
 func (s *Session[N]) take(read Read) *output {
 	start := len(s.tokens)
 	s.consume(read)
-	return &output{kind: tokenOutput, tokens: tokenInterval{start, start + 1}}
+	return s.allocOutput(output{kind: tokenOutput, tokens: tokenInterval{start, start + 1}})
 }
 
 func (s *Session[N]) consume(read Read) {
@@ -332,11 +341,11 @@ func (s *Session[N]) matchToken(rule site) (bool, error) {
 	look := s.look(read)
 	matches := Matches(look, rule.pattern)
 	if matches == (rule.kind == notRule) {
-		var expected []Pattern
-		if rule.kind != notRule {
-			expected = []Pattern{rule.pattern}
+		if rule.kind == notRule {
+			s.rejectNone(look, s.request)
+		} else {
+			s.rejectPattern(look, s.request, rule.pattern)
 		}
-		s.reject(look, s.request, expected)
 	} else if rule.kind == tokenRule && !look.End {
 		s.succeed(s.take(read))
 	} else {
@@ -350,13 +359,13 @@ func (s *Session[N]) program(f *frame, rule site) (bool, error) {
 		s.request = f.entryRequest
 		child := f.child
 		if child.miss != nil {
-			s.complete(f.partial(child))
+			s.complete(s.partial(f, child))
 			return false, nil
 		}
 		if f.bind != "" {
-			child.output = captured(f.bind, tokenInterval{f.iteration, len(s.tokens)}, child.output)
+			child.output = s.captured(f.bind, tokenInterval{f.iteration, len(s.tokens)}, child.output)
 		}
-		f.accept(child.output, len(s.tokens))
+		s.accept(f, child.output, len(s.tokens))
 		f.child, f.childReturned = result{}, false
 	}
 
@@ -388,9 +397,9 @@ func (s *Session[N]) program(f *frame, rule site) (bool, error) {
 		}
 		out := s.take(read)
 		if move.bind != "" {
-			out = captured(move.bind, out.tokens, out)
+			out = s.captured(move.bind, out.tokens, out)
 		}
-		f.output = join(f.output, out)
+		f.output = s.join(f.output, out)
 		f.label = move.next
 	case jumpMove:
 		f.label = move.next
@@ -417,7 +426,7 @@ func (s *Session[N]) program(f *frame, rule site) (bool, error) {
 			}
 			look = s.look(read)
 		}
-		s.complete(f.partial(result{miss: s.failureAt(look, s.request, move.expected)}))
+		s.complete(s.partial(f, result{miss: s.failureAt(look, s.request, move.expected)}))
 	}
 	return false, nil
 }

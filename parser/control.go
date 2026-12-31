@@ -32,7 +32,7 @@ func (s *Session[N]) stateRule(f *frame, rule site) (bool, error) {
 			if err != nil || read.Status == NeedInput {
 				return read.Status == NeedInput, err
 			}
-			s.reject(s.look(read), s.request, nil)
+			s.rejectNone(s.look(read), s.request)
 			return false, nil
 		}
 	}
@@ -63,14 +63,14 @@ func (s *Session[N]) withLex(f *frame, rule site) error {
 		if err := checkComputedRequest(request); err != nil {
 			return err
 		}
-		f.accept(prefix.output, len(s.tokens))
+		s.accept(f, prefix.output, len(s.tokens))
 		f.child, f.childReturned = result{}, false
 		f.next = 2
 		s.request = request
 		return s.push(rule.children[1])
 	default:
 		s.request = f.entryRequest
-		s.complete(f.partial(f.child))
+		s.complete(s.partial(f, f.child))
 		return nil
 	}
 }
@@ -134,14 +134,14 @@ func (s *Session[N]) trimRecipes(recipes int) {
 
 // partial propagates only already completed top-level children. Wrappers
 // that own a reduction discard partial children of a failed production.
-func (f *frame) partial(child result) result {
-	child.output = join(f.output, child.output)
+func (s *Session[N]) partial(f *frame, child result) result {
+	child.output = s.join(f.output, child.output)
 	child.kept = max(f.kept, child.kept)
 	return child
 }
 
-func (f *frame) accept(out *output, end int) {
-	f.output = join(f.output, out)
+func (s *Session[N]) accept(f *frame, out *output, end int) {
+	f.output = s.join(f.output, out)
 	if out != nil && out.hasNode {
 		f.kept = end
 	}
@@ -163,10 +163,10 @@ func (s *Session[N]) commitChoices() {
 func (s *Session[N]) sequence(f *frame, rule site) error {
 	if f.childReturned {
 		if f.child.miss != nil {
-			s.complete(f.partial(f.child))
+			s.complete(s.partial(f, f.child))
 			return nil
 		}
-		f.accept(f.child.output, len(s.tokens))
+		s.accept(f, f.child.output, len(s.tokens))
 		f.child, f.childReturned = result{}, false
 	}
 	if f.next == len(rule.children) {
@@ -191,7 +191,7 @@ func (s *Session[N]) repeat(f *frame, rule site) error {
 		repaired := s.repairCount != f.iterationRepairs
 		if child.miss != nil {
 			if progress || repaired || child.repair || f.next == laterItem && !rule.trailing {
-				s.complete(f.partial(child))
+				s.complete(s.partial(f, child))
 			} else {
 				s.trim(f.iteration, f.iterationRecipes, f.iterationTakes)
 				s.succeed(f.output)
@@ -201,7 +201,7 @@ func (s *Session[N]) repeat(f *frame, rule site) error {
 		if !progress && !repaired {
 			return grammarError("repetition succeeded without consuming a token")
 		}
-		f.accept(child.output, len(s.tokens))
+		s.accept(f, child.output, len(s.tokens))
 		if !progress && (rule.kind == manyRule || f.next == separator) {
 			// The delimiter is still available to the repetition's caller.
 			s.succeed(f.output)
@@ -259,9 +259,9 @@ func (s *Session[N]) wrapper(f *frame, rule site) error {
 	interval := tokenInterval{f.entryTokens, len(s.tokens)}
 	switch rule.kind {
 	case bindRule:
-		child.output = captured(rule.name, interval, child.output)
+		child.output = s.captured(rule.name, interval, child.output)
 	case dropRule:
-		child.output = dropped(child.output, interval)
+		child.output = s.dropped(child.output, interval)
 	case makeRule:
 		child.output = s.recordNode(rule.name, rule.nodeKind, f.entry.Byte, interval, child.output)
 	case scopeRule:

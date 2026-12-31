@@ -36,25 +36,95 @@ type tokenFragment struct {
 }
 
 type failure struct {
-	mark     Mark
-	request  Request
-	state    State
-	found    Look
-	expected []Pattern
-	tokenEnd int
-	virtual  int
-	detached *tokenFragment
+	mark        Mark
+	request     Request
+	state       State
+	found       Look
+	first       Pattern
+	hasFirst    bool
+	nonNilEmpty bool
+	extra       []Pattern
+	tokenEnd    int
+	virtual     int
+	detached    *tokenFragment
 }
 
-func (s *Session[N]) reject(look Look, request Request, expected []Pattern) {
-	s.complete(result{miss: s.failureAt(look, request, expected)})
+func (f *failure) addPattern(p Pattern) {
+	if !f.hasFirst {
+		f.first = p
+		f.hasFirst = true
+		return
+	}
+	if f.first == p || slices.Contains(f.extra, p) {
+		return
+	}
+	f.extra = append(f.extra, p)
+}
+
+func (f *failure) patterns() []Pattern {
+	if !f.hasFirst {
+		if f.nonNilEmpty {
+			return []Pattern{}
+		}
+		return nil
+	}
+	if len(f.extra) == 0 {
+		return []Pattern{f.first}
+	}
+	out := make([]Pattern, 1+len(f.extra))
+	out[0] = f.first
+	copy(out[1:], f.extra)
+	return out
+}
+
+func (s *Session[N]) allocFailure(f failure) *failure {
+	if s.noSlab {
+		ptr := new(failure)
+		*ptr = f
+		return ptr
+	}
+	if len(s.failureSlab) == 0 {
+		s.failureSlab = make([]failure, 8)
+	}
+	ptr := &s.failureSlab[0]
+	s.failureSlab = s.failureSlab[1:]
+	*ptr = f
+	return ptr
+}
+
+func (s *Session[N]) rejectNone(look Look, request Request) {
+	s.complete(result{miss: s.allocFailure(failure{
+		mark: s.mark, request: request, state: s.state, found: look,
+		tokenEnd: len(s.tokens), virtual: s.virtual,
+	})})
+}
+
+func (s *Session[N]) rejectPattern(look Look, request Request, pattern Pattern) {
+	s.complete(result{miss: s.failureAtPattern(look, request, pattern)})
+}
+
+func (s *Session[N]) failureAtPattern(look Look, request Request, pattern Pattern) *failure {
+	return s.allocFailure(failure{
+		mark: s.mark, request: request, state: s.state, found: look,
+		first: pattern, hasFirst: true, tokenEnd: len(s.tokens), virtual: s.virtual,
+	})
 }
 
 func (s *Session[N]) failureAt(look Look, request Request, expected []Pattern) *failure {
-	return &failure{
+	f := failure{
 		mark: s.mark, request: request, state: s.state, found: look,
-		expected: slices.Clone(expected), tokenEnd: len(s.tokens), virtual: s.virtual,
+		tokenEnd: len(s.tokens), virtual: s.virtual,
 	}
+	if len(expected) > 0 {
+		f.first = expected[0]
+		f.hasFirst = true
+		if len(expected) > 1 {
+			f.extra = slices.Clone(expected[1:])
+		}
+	} else if expected != nil {
+		f.nonNilEmpty = true
+	}
+	return s.allocFailure(f)
 }
 
 func (s *Session[N]) bestFailure(best, next *failure, entry int) *failure {
@@ -70,9 +140,10 @@ func (s *Session[N]) bestFailure(best, next *failure, entry int) *failure {
 	// The full replay mark and request identify the exact stable offer. Keep
 	// declaration order even when different streams reach the same position.
 	if best.mark == next.mark && best.request == next.request && best.state == next.state {
-		for _, pattern := range next.expected {
-			if !slices.Contains(best.expected, pattern) {
-				best.expected = append(best.expected, pattern)
+		if next.hasFirst {
+			best.addPattern(next.first)
+			for _, pattern := range next.extra {
+				best.addPattern(pattern)
 			}
 		}
 	}
@@ -162,7 +233,7 @@ func (s *Session[N]) recovered(slot string, scan *recoveryScan) *output {
 		span = tree.Span{Source: s.sourceID, Start: start, End: s.mark.Byte}
 	}
 	return s.recordError(slot, Problem{
-		Span: span, Expected: scan.miss.expected, Found: scan.miss.found, Skipped: skipped,
+		Span: span, Expected: scan.miss.patterns(), Found: scan.miss.found, Skipped: skipped,
 	}, interval)
 }
 
@@ -216,13 +287,13 @@ func (s *Session[N]) insert(rule site) (bool, error) {
 	}
 	look := s.look(read)
 	if !rule.allowed(look, View{State: s.state}) {
-		s.reject(look, s.request, []Pattern{rule.pattern})
+		s.rejectPattern(look, s.request, rule.pattern)
 		return false, nil
 	}
 	i := len(s.tokens)
 	s.inserted = append(s.inserted, i)
 	s.tokens = append(s.tokens, Token{Kind: rule.pattern.kind, Span: look.Point, Synthetic: true})
-	s.succeed(&output{kind: tokenOutput, tokens: tokenInterval{i, i + 1}})
+	s.succeed(s.allocOutput(output{kind: tokenOutput, tokens: tokenInterval{i, i + 1}}))
 	return false, nil
 }
 
@@ -239,14 +310,14 @@ func (s *Session[N]) file() (bool, error) {
 				s.finish(err)
 				return false, nil
 			}
-			miss = s.failureAt(s.look(read), s.engine.request, []Pattern{EndOfFile()})
+			miss = s.failureAtPattern(s.look(read), s.engine.request, EndOfFile())
 			s.recognized.kept = len(s.tokens)
 		}
 		s.fileScan = s.beginRecovery(miss, s.recognized.kept)
 	}
 	read, complete, err := s.scanRecovery(Boundary{}, s.engine.request)
 	if err == nil && complete {
-		output := join(s.recognized.output, s.recovered("file", s.fileScan))
+		output := s.join(s.recognized.output, s.recovered("file", s.fileScan))
 		s.root, err = s.construct(output, read)
 		s.finish(err)
 	}

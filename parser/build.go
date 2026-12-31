@@ -115,18 +115,48 @@ type recipe struct {
 	problem *Problem
 }
 
-func join(left, right *output) *output {
+func (s *Session[N]) allocOutput(o output) *output {
+	if s.noSlab {
+		ptr := new(output)
+		*ptr = o
+		return ptr
+	}
+	if len(s.outputSlab) == 0 {
+		s.outputSlab = make([]output, 32)
+	}
+	ptr := &s.outputSlab[0]
+	s.outputSlab = s.outputSlab[1:]
+	*ptr = o
+	return ptr
+}
+
+func (s *Session[N]) allocRecipe(r recipe) *recipe {
+	if s.noSlab {
+		ptr := new(recipe)
+		*ptr = r
+		return ptr
+	}
+	if len(s.recipeSlab) == 0 {
+		s.recipeSlab = make([]recipe, 16)
+	}
+	ptr := &s.recipeSlab[0]
+	s.recipeSlab = s.recipeSlab[1:]
+	*ptr = r
+	return ptr
+}
+
+func (s *Session[N]) join(left, right *output) *output {
 	if left == nil {
 		return right
 	}
 	if right == nil {
 		return left
 	}
-	return &output{kind: joinedOutput, hasNode: left.hasNode || right.hasNode, hasError: left.hasError || right.hasError, left: left, right: right}
+	return s.allocOutput(output{kind: joinedOutput, hasNode: left.hasNode || right.hasNode, hasError: left.hasError || right.hasError, left: left, right: right})
 }
 
-func captured(name string, tokens tokenInterval, child *output) *output {
-	return &output{kind: capturedOutput, hasNode: child != nil && child.hasNode, hasError: child != nil && child.hasError, name: name, tokens: tokens, left: child}
+func (s *Session[N]) captured(name string, tokens tokenInterval, child *output) *output {
+	return s.allocOutput(output{kind: capturedOutput, hasNode: child != nil && child.hasNode, hasError: child != nil && child.hasError, name: name, tokens: tokens, left: child})
 }
 
 // visit unfolds only sequencing. Callers can also inspect the contents of a
@@ -143,7 +173,8 @@ func scanOutput(segment *output, insideCaptures bool, yield func(*output)) {
 	if segment == nil {
 		return
 	}
-	pending := []*output{segment}
+	var stack [16]*output
+	pending := append(stack[:0], segment)
 	for len(pending) > 0 {
 		last := len(pending) - 1
 		current := pending[last]
@@ -163,10 +194,14 @@ func scanOutput(segment *output, insideCaptures bool, yield func(*output)) {
 
 // Dropping a production keeps its diagnostics and the tokens that would
 // otherwise have been owned by its discarded nodes.
-func dropped(body *output, tokens tokenInterval) *output {
+func (s *Session[N]) dropped(body *output, tokens tokenInterval) *output {
+	if body == nil || !body.hasError {
+		return s.allocOutput(output{kind: tokenOutput, tokens: tokens})
+	}
 	var out *output
 	start := tokens.start
-	pending := []*output{body}
+	var stack [16]*output
+	pending := append(stack[:0], body)
 	for len(pending) != 0 {
 		last := len(pending) - 1
 		piece := pending[last]
@@ -183,66 +218,46 @@ func dropped(body *output, tokens tokenInterval) *output {
 				continue
 			}
 			if start < piece.tokens.start {
-				out = join(out, &output{kind: tokenOutput, tokens: tokenInterval{start, piece.tokens.start}})
+				out = s.join(out, s.allocOutput(output{kind: tokenOutput, tokens: tokenInterval{start, piece.tokens.start}}))
 			}
-			out = join(out, piece)
+			out = s.join(out, piece)
 			start = piece.tokens.end
 		}
 	}
 	if start < tokens.end || out == nil {
-		out = join(out, &output{kind: tokenOutput, tokens: tokenInterval{start, tokens.end}})
+		out = s.join(out, s.allocOutput(output{kind: tokenOutput, tokens: tokenInterval{start, tokens.end}}))
 	}
 	return out
 }
 
 type fieldPlan struct {
-	name   string
-	nodes  []*recipe
-	tokens tokenInterval
+	name       string
+	nodesStart int
+	nodesEnd   int
+	tokens     tokenInterval
 }
 
 type buildPlan struct {
-	fields []fieldPlan
-	tokens []Token
-}
-
-func planBuild(segment *output, tape []Token) buildPlan {
-	var plan buildPlan
-	visit(segment, func(piece *output) {
-		switch piece.kind {
-		case tokenOutput:
-			plan.tokens = append(plan.tokens, piece.tokens.from(tape)...)
-		case nodeOutput:
-			plan.fields = append(plan.fields, fieldPlan{nodes: []*recipe{piece.recipe}, tokens: piece.tokens})
-		case capturedOutput:
-			field := fieldPlan{name: piece.name, tokens: piece.tokens}
-			contents(piece.left, func(item *output) {
-				switch item.kind {
-				case tokenOutput:
-					plan.tokens = append(plan.tokens, item.tokens.from(tape)...)
-				case nodeOutput:
-					field.nodes = append(field.nodes, item.recipe)
-				}
-			})
-			plan.fields = append(plan.fields, field)
-		}
-	})
-	return plan
+	fieldsStart  int
+	fieldsEnd    int
+	tokStart     int
+	tokEnd       int
+	tokNonContig bool
 }
 
 func (s *Session[N]) recordNode(slot string, kind tree.Kind, start int, tokens tokenInterval, body *output) *output {
-	r := &recipe{
+	r := s.allocRecipe(recipe{
 		index: len(s.recipes), slot: slot, kind: kind, output: body,
 		span: tree.Span{Source: s.sourceID, Start: start, End: s.mark.Byte},
-	}
+	})
 	s.recipes = append(s.recipes, r)
-	return &output{kind: nodeOutput, hasNode: true, hasError: body != nil && body.hasError, tokens: tokens, recipe: r}
+	return s.allocOutput(output{kind: nodeOutput, hasNode: true, hasError: body != nil && body.hasError, tokens: tokens, recipe: r})
 }
 
 func (s *Session[N]) recordError(slot string, problem Problem, tokens tokenInterval) *output {
-	r := &recipe{index: len(s.recipes), slot: slot, kind: tree.KindError, span: problem.Span, problem: &problem}
+	r := s.allocRecipe(recipe{index: len(s.recipes), slot: slot, kind: tree.KindError, span: problem.Span, problem: &problem})
 	s.recipes = append(s.recipes, r)
-	return &output{kind: nodeOutput, hasNode: true, hasError: true, tokens: tokens, recipe: r}
+	return s.allocOutput(output{kind: nodeOutput, hasNode: true, hasError: true, tokens: tokens, recipe: r})
 }
 
 func checkConstructedNode(node tree.Node, span tree.Span) error {
@@ -293,29 +308,121 @@ func (s *Session[N]) construct(result *output, end Read) (N, error) {
 	// reverse order, then invoke factories in the recorded order.
 	live := make([]bool, len(s.recipes))
 	var fileChildren []*recipe
-	contents(result, func(piece *output) {
-		if piece.kind == nodeOutput {
-			fileChildren = append(fileChildren, piece.recipe)
-			live[piece.recipe.index] = true
+	var pendingBuf [16]*output
+	pending := pendingBuf[:0]
+	if result != nil {
+		pending = append(pending, result)
+		for len(pending) > 0 {
+			last := len(pending) - 1
+			piece := pending[last]
+			pending = pending[:last]
+			switch piece.kind {
+			case joinedOutput:
+				pending = append(pending, piece.right, piece.left)
+			case capturedOutput:
+				if piece.left != nil {
+					pending = append(pending, piece.left)
+				}
+			case nodeOutput:
+				fileChildren = append(fileChildren, piece.recipe)
+				live[piece.recipe.index] = true
+			}
 		}
-	})
+	}
 
 	plans := make([]buildPlan, len(s.recipes))
+	planFields := make([]fieldPlan, 0, len(s.recipes)*2)
+	planFieldNodes := make([]*recipe, 0, len(s.recipes))
+	var nonContigTokens []Token
+	var innerPendingBuf [16]*output
+	innerPending := innerPendingBuf[:0]
+
+	addTokens := func(plan *buildPlan, iv tokenInterval) {
+		if iv.start == iv.end {
+			return
+		}
+		if !plan.tokNonContig {
+			if plan.tokStart == plan.tokEnd {
+				plan.tokStart, plan.tokEnd = iv.start, iv.end
+				return
+			}
+			if plan.tokEnd == iv.start {
+				plan.tokEnd = iv.end
+				return
+			}
+			bufStart := len(nonContigTokens)
+			nonContigTokens = append(nonContigTokens, s.tokens[plan.tokStart:plan.tokEnd]...)
+			nonContigTokens = append(nonContigTokens, s.tokens[iv.start:iv.end]...)
+			plan.tokStart, plan.tokEnd = bufStart, len(nonContigTokens)
+			plan.tokNonContig = true
+			return
+		}
+		nonContigTokens = append(nonContigTokens, s.tokens[iv.start:iv.end]...)
+		plan.tokEnd = len(nonContigTokens)
+	}
+
 	for i := len(s.recipes) - 1; i >= 0; i-- {
 		if !live[i] {
 			continue
 		}
-		plan := planBuild(s.recipes[i].output, s.tokens)
-		for _, field := range plan.fields {
-			for _, child := range field.nodes {
-				live[child.index] = true
+		plan := buildPlan{fieldsStart: len(planFields)}
+		seg := s.recipes[i].output
+		if seg != nil {
+			pending = append(pending[:0], seg)
+			for len(pending) > 0 {
+				last := len(pending) - 1
+				piece := pending[last]
+				pending = pending[:last]
+				switch piece.kind {
+				case joinedOutput:
+					pending = append(pending, piece.right, piece.left)
+				case tokenOutput:
+					addTokens(&plan, piece.tokens)
+				case nodeOutput:
+					nStart := len(planFieldNodes)
+					planFieldNodes = append(planFieldNodes, piece.recipe)
+					live[piece.recipe.index] = true
+					planFields = append(planFields, fieldPlan{
+						nodesStart: nStart, nodesEnd: nStart + 1, tokens: piece.tokens,
+					})
+				case capturedOutput:
+					nStart := len(planFieldNodes)
+					if piece.left != nil {
+						innerPending = append(innerPending[:0], piece.left)
+						for len(innerPending) > 0 {
+							ilast := len(innerPending) - 1
+							item := innerPending[ilast]
+							innerPending = innerPending[:ilast]
+							switch item.kind {
+							case joinedOutput:
+								innerPending = append(innerPending, item.right, item.left)
+							case capturedOutput:
+								if item.left != nil {
+									innerPending = append(innerPending, item.left)
+								}
+							case tokenOutput:
+								addTokens(&plan, item.tokens)
+							case nodeOutput:
+								planFieldNodes = append(planFieldNodes, item.recipe)
+								live[item.recipe.index] = true
+							}
+						}
+					}
+					planFields = append(planFields, fieldPlan{
+						name: piece.name, nodesStart: nStart, nodesEnd: len(planFieldNodes), tokens: piece.tokens,
+					})
+				}
 			}
 		}
+		plan.fieldsEnd = len(planFields)
 		plans[i] = plan
 	}
 
 	var zero N
 	nodes := make([]N, len(s.recipes))
+	allFields := make([]Field[N], 0, len(planFields))
+	allFieldNodes := make([]N, 0, len(planFieldNodes))
+
 	for i, r := range s.recipes {
 		if !live[i] {
 			continue
@@ -333,17 +440,33 @@ func (s *Session[N]) construct(result *output, end Read) (N, error) {
 		}
 
 		plan := plans[i]
-		fields := make([]Field[N], 0, len(plan.fields))
-		for _, field := range plan.fields {
-			fields = append(fields, Field[N]{
-				Name: field.name, Nodes: builtNodes(nodes, field.nodes),
+		fStart := len(allFields)
+		for _, field := range planFields[plan.fieldsStart:plan.fieldsEnd] {
+			nStart := len(allFieldNodes)
+			for _, child := range planFieldNodes[field.nodesStart:field.nodesEnd] {
+				allFieldNodes = append(allFieldNodes, nodes[child.index])
+			}
+			nEnd := len(allFieldNodes)
+			allFields = append(allFields, Field[N]{
+				Name:   field.name,
+				Nodes:  allFieldNodes[nStart:nEnd:nEnd],
 				Tokens: TokenRange{field.tokens.from(s.tokens)},
 			})
+		}
+		fEnd := len(allFields)
+		fields := allFields[fStart:fEnd:fEnd]
+		var planTokens []Token
+		if plan.tokStart < plan.tokEnd {
+			if plan.tokNonContig {
+				planTokens = nonContigTokens[plan.tokStart:plan.tokEnd:plan.tokEnd]
+			} else {
+				planTokens = s.tokens[plan.tokStart:plan.tokEnd:plan.tokEnd]
+			}
 		}
 
 		node, err := s.engine.build.Node(Build[N]{
 			Slot: r.slot, Kind: r.kind, Span: r.span, Fields: fields,
-			Tokens: TokenRange{plan.tokens},
+			Tokens: TokenRange{planTokens},
 		})
 		if err != nil {
 			return zero, fmt.Errorf("%w in slot %q: %w", ErrBuild, r.slot, err)

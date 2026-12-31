@@ -306,6 +306,132 @@ func TestFileFallbackKeepsCompletedChildren(t *testing.T) {
 	require.Truef(t, slices.Equal(problem.Expected, []p.Pattern{p.Kind("c")}), "fallback after partial production = %+v", problem)
 }
 
+func TestRecoveryAssignmentDiagnostics(t *testing.T) {
+	// The choice tries a clean alternative before replaying the recovery arm.
+	grammar := single(p.Seq(
+		p.Make("key", "word", tagged("key")),
+		skip("="),
+		p.Choose(p.ChoiceSpec{Lookahead: 2},
+			p.Recover("value", p.Make("value", "word", tagged("value")), p.Boundary{}),
+			tagged("quoted-value"),
+		),
+	))
+	var diagnostics []p.Diagnostic
+	build := builders()
+	build.Error = func(slot string, problem p.Problem) (tree.Node, error) {
+		diagnostics = append(diagnostics, p.Diagnostic{Slot: slot, Problem: problem})
+		return tree.NewError(problem.Span, slot), nil
+	}
+	engine := configured(t, grammar, build, p.Limits{})
+	tok := token(p.Invalid, "?", 4, 5)
+	for _, tc := range []struct {
+		name  string
+		input string
+		found p.Look
+		span  tree.Span
+	}{
+		{"missing", "色=", p.Look{End: true, Point: span(4, 4)}, span(4, 4)},
+		{"lexical failure", "色=?", p.Look{Token: tok, Point: span(4, 4)}, span(4, 5)},
+		{"unexpected token", "色=,", p.Look{Token: token("comma", ",", 4, 5), Point: span(4, 4)}, span(4, 5)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, streamed := range []bool{false, true} {
+				diagnostics = nil
+				source := assignmentSource{snapshot, tc.input, !streamed}
+				session := engine.Start(&source, "")
+				if streamed {
+					for range 3 {
+						paused(t, session)
+						require.Empty(t, diagnostics)
+					}
+					source.final = true
+				}
+				root := done(t, session)
+				require.Equal(t, []record{
+					{Kind: "file", Span: span(0, len(tc.input)), Children: 2},
+					{Kind: "word", Span: span(0, 3), Text: "色"},
+					{Kind: tree.KindError, Span: tc.span},
+				}, records(root))
+				require.Same(t, root, done(t, session))
+				require.Len(t, diagnostics, 1)
+				diagnostic := diagnostics[0]
+				require.Equal(t, "value", diagnostic.Slot)
+				require.Equal(t, tc.span, diagnostic.Problem.Span)
+				require.Equal(t, []p.Pattern{p.Kind("value")}, diagnostic.Problem.Expected)
+				require.Equal(t, tc.found, diagnostic.Problem.Found)
+				if tc.found.End {
+					require.Empty(t, diagnostic.Problem.Skipped)
+				} else {
+					require.Equal(t, []p.Token{tc.found.Token}, diagnostic.Problem.Skipped)
+				}
+			}
+		})
+	}
+
+	t.Run("edit inserts value", func(t *testing.T) {
+		edit, err := p.OpenEdit("色=", func(s p.Snapshot) (*p.Engine[tree.Node], p.Source, p.State, error) {
+			return engine, &assignmentSource{s.ID(), s.Text(), true}, "", nil
+		})
+		require.NoError(t, err)
+		before := edit.Current()
+		require.Len(t, before.Diagnostics(), 1)
+		missing := before.Diagnostics()[0].Problem.Span
+		require.Equal(t, tree.Span{Source: before.Snapshot().ID(), Start: 4, End: 4}, missing)
+		after, err := edit.Apply(p.Edit{Base: before.Revision(), Start: 4, End: 4, Text: "red"})
+		require.NoError(t, err)
+		require.Empty(t, after.Diagnostics())
+		id := after.Snapshot().ID()
+		require.NotEqual(t, before.Snapshot().ID(), id)
+		require.Equal(t, []record{
+			{Kind: "file", Span: tree.Span{Source: id, End: 7}, Children: 2},
+			{Kind: "word", Span: tree.Span{Source: id, End: 3}, Text: "色"},
+			{Kind: "word", Span: tree.Span{Source: id, Start: 4, End: 7}, Text: "red"},
+		}, records(after.Root()))
+		key, ok := before.Root().Child(0)
+		require.True(t, ok)
+		text, err := before.Snapshot().Slice(key.Info().Span)
+		require.NoError(t, err)
+		require.Equal(t, "色", text)
+		require.Len(t, before.Diagnostics(), 1)
+		require.Equal(t, missing, before.Diagnostics()[0].Problem.Span)
+	})
+}
+
+type assignmentSource struct {
+	id    tree.SourceID
+	input string
+	final bool
+}
+
+func (s *assignmentSource) Begin() (tree.SourceID, p.Mark) { return s.id, p.Mark{} }
+func (*assignmentSource) DiscardBefore(int)                {}
+
+func (s *assignmentSource) Read(mark p.Mark, _ p.Request) (p.Read, error) {
+	at := mark.Byte
+	if at == len(s.input) {
+		if s.final {
+			return eof(at), nil
+		}
+		return shortage(), nil
+	}
+	kind, end := p.TokenKind("value"), len(s.input)
+	switch at {
+	case 0:
+		kind, end = "key", len("色")
+	case len("色"):
+		kind, end = "=", len("色=")
+	default:
+		switch s.input[at:] {
+		case "?":
+			kind = p.Invalid
+		case ",":
+			kind = "comma"
+		}
+	}
+	tok := p.Token{Kind: kind, Text: s.input[at:end], Span: tree.Span{Source: s.id, Start: at, End: end}}
+	return ready(tok, p.Mark{Byte: end}), nil
+}
+
 func TestRecoveryDiscardsRejectedInsertion(t *testing.T) {
 	insert := p.Insert(p.Kind(";"), func(p.Look, p.View) bool { return true })
 	for _, choice := range []bool{false, true} {

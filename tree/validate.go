@@ -22,7 +22,8 @@ type validationFrame struct {
 // against the external source bytes when they are needed.
 func Validate(root Node) error {
 	seen := make(map[ID]validationEntry)
-	var stack []validationFrame
+	var stackBuf [32]validationFrame
+	stack := stackBuf[:0]
 
 	for node := root; ; {
 		if err := validatePointer(node); err != nil {

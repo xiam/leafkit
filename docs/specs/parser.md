@@ -263,6 +263,28 @@ behavior. The adapter's `New` uses that fixed-profile model.
 `TestReplayAcrossFeeds` and `TestBytescanParserSelectsOperatorOrLiteral`
 check the request-sensitive alternative.
 
+**Current contract.** A session that uses the chart for a reachable
+`Longest` or `All` measures the replay distance from the initial byte
+mark. This also applies when the chart calls a deterministic subrule.
+When that subrule advances its local replay floor, other chart
+continuations can still read earlier input. The latest safe discard
+boundary is the earliest byte any continuation can still read. Include
+suspended readers, tentative choice marks, deferred arms and recovery or
+file checks that can read an earlier mark. For example, a `First` subrule
+can pause before commitment and later try a different lexical request
+at its entry mark after a sibling has advanced. See
+`compiler.generalizedSites`, `chart.read`, `chart.advanceIsland` and
+`TestLongestWaitsAndResumesWinningMark`.
+
+If your source has a fixed replay budget, parse independent bounded units
+in separate sessions only where the language defines those boundaries.
+Budget for any trivia the source advances over, including trailing
+trivia at EOF. A grammar with no reachable `Longest` or `All` uses the
+deterministic VM's moving floor. Before replacing `Longest` or `All` with
+bounded `First`, check the accepted inputs, lexical requests, commitment
+and recovery.
+See `Session.floor`.
+
 ### Bytescan adapter boundary
 
 **Current contract.** The [bytescan adapter](adapter.md) preserves token
@@ -678,42 +700,99 @@ type ChoiceSpec struct {
 func Choose(spec ChoiceSpec, alternatives ...Rule) Rule
 ```
 
-### First
+### Choice decisions
 
-`First` tries arms in declaration order. A rejection before commitment
-restores the entry mark, request, recipes and token records. Success
-commits. An arm also commits when its accepted prefix meets the
-`Lookahead` token budget. Zero selects one token. Source virtual tokens
-count. Grammar insertions and EOF leave the count unchanged. Nested
-choices spend the enclosing budget only when their prefix survives.
-A temporary shortage in an earlier arm suspends the decision. See
-`TestNestedFirstCommitment` and `TestRecoveryProgressAndInsertion`.
+An arm succeeds locally when its own rule returns successfully. A complete
+parse also requires the enclosing continuation and final EOF under the
+grammar's default request. Each surviving exit resumes at its saved lexer
+mark with its exit state and the caller's request.
 
-When a `First` arm itself calls a generalized choice, local results can
-remain packed. The engine settles that arm before selecting it or
-trying a later arm. While the budget is observable, exits with different
-consumed-token counts stay distinct even at the same mark, including
-when `Recover` repairs those prefixes. A surviving prefix that reached
-the budget commits the arm. A failure or repair below the budget leaves
-the later arms available. See `TestFirstCommitmentUsesEachPackedReadingTokenCount`
-and `TestRecoverPreservesPackedReadingTokenCounts`.
+| Decision | `First` | `Longest` | `All` |
+| --- | --- | --- | --- |
+| Budget | The zero value of `ChoiceSpec` selects `First` and a budget of one accepted token. A positive `Lookahead` sets the budget explicitly. | `Lookahead` must be zero. | `Lookahead` must be zero. |
+| Local selection | Try arms in declaration order. Commit on clean local success or when the current arm's accepted prefix reaches the budget. A repair below the budget can serve as a fallback while later arms are tried. | Settle the arms and choose one successful local reading. Compare repair rank first, then prefer the furthest physical end byte. Ties favor declaration order, then derivation order. | Continue each successful exit, including shorter exits and distinct readings at the same byte. Compatible readings can share a packed result. |
+| Arm fails | Before commitment, restore the entry mark, request, state, recipes and token records, then try the next arm. After commitment, propagate the failure. | A failed arm cannot win. If every eligible arm fails, propagate the choice failure. | A failed arm produces no successful exit. If no exit survives, propagate the failure. |
+| Enclosing suffix or EOF fails | The choice forwards the selected arm. Failure outside the choice cannot reopen it. | The selected reading is final for this choice, even if the suffix or EOF check fails. | The continuation and EOF check can eliminate an exit while another exit succeeds. The parser publishes the complete readings that survive file-level recovery ranking. |
+| Input is temporarily exhausted | Suspend a trial that needs more input. An earlier suspended arm keeps its priority. | Wait for pending arms to settle before choosing. | Continue ready readings while others wait. Publish the file after the relevant readings and final EOF settle. |
 
-### All and Longest
+See `TestChartConfigurationAndLimits`, `TestReplayAcrossFeeds`,
+`TestLongestWaitsAndResumesWinningMark`,
+`TestLongestKeepsOneReadingAndBreaksTiesByArm` and
+`TestDanglingElseKeepsBothFullReadings`.
 
-`All` continues each successful exit, including exits at different
-lengths. A suffix can accept a shorter exit even when a longer one is
-available. At final EOF the engine publishes the complete surviving
-readings. See `TestDanglingElseKeepsBothFullReadings`.
+`First` counts tokens the arm actually accepts from the source, including
+source virtual tokens. A rejected offer, a test of the current offer
+(such as `Not`), a grammar insertion and EOF spend zero tokens. The budget
+sets when retry is still possible. It gives no guarantee that the next
+token uniquely predicts a successful arm. Nested tentative prefixes count
+toward the enclosing budget once the inner choice succeeds or commits.
+A prefix that an inner choice rolls back spends none of the enclosing
+budget. See `Session.commitChoices`, `TestNestedFirstCommitment` and
+`TestRecoveryProgressAndInsertion`.
 
-`Longest` chooses a successful local result by physical end byte,
-then declaration order and derivation order. A synthetic token can
-keep the same byte and leaves that ordering unchanged. A clean
-result takes priority over a local repair. The engine waits while a
-pending arm could change the decision. The winner resumes its caller
-with the full saved lexer mark and exit state under the caller's
-request. When the winning result contains a pack, the engine selects its earliest
-reading. See `TestLongestWaitsAndResumesWinningMark` and
+When a `First` arm calls a generalized choice, the engine settles that
+arm before selecting it or trying a later arm. The selected arm can
+forward packed results. While the budget is observable, readings with
+different consumed-token counts stay distinct even at the same mark,
+including when `Recover` repairs those prefixes. A repaired result
+commits the arm if its accepted prefix reached the budget by the first
+repair. A failure or repair below the budget leaves later arms available.
+If no later arm commits, the first arm with a repaired result can supply
+the fallback. See `TestFirstCommitmentUsesEachPackedReadingTokenCount`,
+`TestRecoverPreservesPackedReadingTokenCounts`,
+`TestFirstDoesNotCommitAfterSpeculativeChartRepair` and
+`TestFirstRanksTiedRepairsAcrossRecoveryPause`.
+
+`Longest` prefers fewer repairs, including a clean result over any
+repair. At equal nonzero repair cost it prefers the later first failure
+mark before comparing the physical end byte. In an end-byte tie,
+extra virtual progress does not break the tie. When the winning result
+contains a pack, the engine selects its earliest reading. See
+`chartBetterRepair`, `chart.longest` and
 `TestLongestKeepsOneReadingAndBreaksTiesByArm`.
+
+Choice failure keeps the diagnostic offer and expected patterns for
+[recovery](#errors-and-recovery). A finite syntax failure can produce `Done` with an
+error-bearing tree, including a `"file"` error when the start rule fails
+or leaves a suffix. A temporary shortage returns `Paused` without a root.
+See `TestChoiceTokenTraces` and `TestJSONRecoveryOracle`.
+
+The [bounded choice model](choice-model.md) checks nested `First`
+commitment, rollback and replay in a finite grammar.
+
+### Token traces
+
+The scanner offers `Name("color")` at bytes `[0,5)`, `(` at `[5,6)`
+and `)` at `[6,7)` for `color()`. Final EOF is at byte 7.
+Consider the choice `Name "=" Name | Name "(" ")"` in that order.
+
+| Policy | Trace on `color()` |
+| --- | --- |
+| Default `First` | The assignment arm accepts `Name` and commits at byte 5. It expects `=` and finds `(` at byte 5. The call arm is unavailable. |
+| `First` with `Lookahead: 2` | The assignment arm accepts one token and rejects `(` while still tentative. It rewinds to byte 0. The call arm accepts `Name` and `(`, commits at byte 6, accepts `)` and reaches EOF. |
+| `Longest` | The assignment arm fails at byte 5. The call arm accepts all three tokens and wins at byte 7. EOF completes the file. |
+| `All` | The call arm is the only locally successful exit. It reaches EOF, so the tree also contains just the call reading. |
+
+On `color=blue` the scanner offers `Name("color")`, `=`,
+`Name("blue")`, then EOF at byte 10. Default `First` commits on
+`Name("color")` and the rest of the assignment succeeds. For `Longest`
+and `All`, the call arm expects `(` and finds `=`. The sole successful
+exit is the assignment at byte 10. On incomplete `color(`, `Longest`
+has no successful arm and reports an expected `)` at final EOF, byte 6.
+
+Now put the choice `(Name | Name "(")` before a required suffix
+`"(" ")"`, and use the same `color()` token stream.
+
+| Policy | Trace on `color()` with the enclosing suffix |
+| --- | --- |
+| `First`, default or `Lookahead: 2` | The short arm succeeds at byte 5 and commits. With budget two, local success commits after just one accepted token. The suffix accepts `(` and `)`, then EOF completes the file. |
+| `Longest` | Both arms succeed locally. The long arm wins at byte 6. The suffix expects `(` and finds `)` at byte 6. The file retains the completed long-arm node and reports the suffix failure. |
+| `All` | Both local exits continue. The suffix fails from byte 6 and succeeds from byte 5. Only the short-arm reading reaches EOF. |
+
+See `TestChoiceTokenTraces`, which observes the result after EOF and
+checks the found event and expected token on failures.
+
+### Choice filters
 
 `All` and filtered choices require `Slot`. Each eligible reduction
 has one root in that slot whose physical span matches the choice.
@@ -769,19 +848,24 @@ identify equivalent contexts. See
 
 **Current contract.** `Configure` checks references, declared moves,
 choice declarations, visible empty repetition and recursive progress.
-A grammar that permits left recursion uses an unfiltered `All` on
-the cycle. The productive binary form `E → E "+" E | atom` seeds the
-chart with atoms and grows results as new endpoints become available.
-Zero-yield cycles such as `A → A | empty` are rejected. Keep ordered
-choice, recovery and capture-observing callbacks out of same-mark
-recursive components. A consuming recursive call can use them at a
-later entry mark. Settling failed derivations skips cycles without a
-new offer and shares the resolved failures at later entry marks.
-See `TestChartConfigurationAndLimits`, `TestPackedLeftRecursiveExpression`
-and `TestPackedMalformedExpressionKeepsWorkBound`.
 
-The generalized session holds the input from the initial mark while
-alternatives need replay. The retention limit applies to that extent.
+| Recursive grammar | Configuration and recognition |
+| --- | --- |
+| `E → E "+" E \| number` with unfiltered `All` | `Configure` accepts it. A number seeds the chart. Each binary reduction consumes a plus and extends the interval of either recursive operand. |
+| `E → E \| empty` with unfiltered `All` | `Configure` returns `ErrGrammar`. The cycle can repeat without growing its yield. |
+| `E → E "+" E \| number` with `First` or `Longest` | `Configure` returns `ErrGrammar`. Recognition would enter the ordered choice again at the same mark before consuming the plus. |
+
+See `TestChartRecursiveExpressionConfiguration` and
+`TestPackedLeftRecursiveExpression`. Supported same-mark left recursion
+uses unfiltered `All` on the cycle. The compiler also checks for
+zero-yield cycles and sites that observe unsettled results. These sites
+include ordered and filtered choices, recovery and capture-observing
+callbacks. A recursive call can enter such a site after consuming input
+when the site lies outside a same-mark cycle. See `checkChartCycles` and
+`chartObserves`.
+
+The generalized session enforces the
+[initial-mark replay limit](#tokens-layout-and-replay).
 `Descriptors` bounds tabulated calls and `ForestEdges` bounds result,
 alternative and failure edges. Deterministic subrules run in bounded turns
 using the deterministic VM. A temporary shortage preserves waiting
@@ -789,6 +873,15 @@ continuations. Retrying with no additional input leaves the work
 budget unchanged. Limits and callback contract errors are fatal.
 See `TestChartPollingForInputPreservesWorkBudget`,
 `TestChartFailurePollingPreservesWorkBudget` and `TestChartConfigurationAndLimits`.
+
+Settling failed derivations skips cycles without a new offer and shares
+resolved failures at later entry marks. In
+`TestPackedMalformedExpressionKeepsWorkBound`, the input is `1+` repeated
+48 times. With a 500,000-step budget, one-shot and byte-by-byte feeds
+finish at `Done` with a file diagnostic, expected `number` at EOF byte 96,
+and no Go error. With a one-step budget the same input ends at `Done`
+with a nil root and `ErrLimit`. The diagnostic is a syntax outcome.
+`ErrLimit` reports resource exhaustion before a syntax outcome was reached.
 
 A state-only update or jump spends work. Token consumption supplies
 progress for repetition, recursive configuration and choice commitment.
@@ -802,6 +895,23 @@ any memory used by its callbacks or immutable backing data.
 See `TestBranchStateProgressAndLimits`.
 
 ### Packed complexity and publication
+
+**Current contract.** The neutral fixture in
+`TestPackedExpressionRootSplitsAndCaptures` parses `1+2+3` with the
+unfiltered binary grammar above. The file root spans bytes `[0,5)`.
+It has one child, an ambiguity wrapper at slot `expr` with that same span.
+Both alternatives have kind `binary` and span `[0,5)`.
+
+| Alternative | Plus span | `left` capture | `right` capture |
+| --- | --- | --- | --- |
+| `1 + (2 + 3)` | `[1,2)` | `1`, `[0,1)` | `2+3`, `[2,5)` |
+| `(1 + 2) + 3` | `[3,4)` | `1+2`, `[0,3)` | `3`, `[4,5)` |
+
+Each binary recipe supplies one node and the matched token records in
+each capture, with `left` before `right`. Its directly owned tokens
+contain only the plus at that split. The parentheses show the readings.
+They do not appear in the input or captures. Both feed modes produce
+the same ordered alternatives.
 
 **Current contract.** In the binary grammar in
 `TestPackedLeftRecursiveExpression`, a fixed stream of `n` operands
@@ -1004,12 +1114,56 @@ leaf. A supplied `Builders.Error` may retain the read-only diagnostic
 and returns a leaf with `tree.KindError` and the diagnostic span. See
 `TestTypedRootConstraint` and `TestRecoveryFatalFailures`.
 
+### Diagnostics for frontends
+
+**Current contract.** A frontend can use the recovery slot and the
+read-only `Problem` from its error factory to choose a message and highlight
+the source. `Problem.Expected` contains the grammar patterns for the selected
+failure. `Found.Point` and token spans use half-open byte offsets and carry
+the source ID. `Problem.Span` describes the repair, which can cover a wider
+region than the original offer.
+
+| Offer at the selected failure | Information in `Problem.Found` |
+| --- | --- |
+| A lexical failure reported by the source as an invalid token | `End` is false and `Token.Kind` is `parser.Invalid`. The token carries the source-supplied text and span. |
+| Final EOF where a value is required | `End` is true. `Point` is zero-width at the final byte offset. The grammar's value pattern is in `Expected`. |
+| A recognized token that the grammar rejects | `End` is false. `Token` retains the original kind, text, span and trivia, even if recovery uses another lexical request. |
+
+`Look` carries no scanner-specific reason for an invalid token. The slot,
+patterns and original offer are available to a frontend that supplies its
+own diagnostic codes and messages. A plain `tree.ErrorNode` returned by a
+custom factory carries the message and span. Keep the `Problem` in the
+chosen representation when consumers also need the original offer or
+expected patterns. Editable parses expose this information in
+`EditResult.Diagnostics()` even with a custom factory.
+
+`TestRecoveryAssignmentDiagnostics` emits a completed key before a local
+value recovery. For `色=`, the key spans `[0,3)`. The missing value produces
+one error sibling in slot `"value"` at `[4,4)` with no skipped tokens.
+The same diagnostic is built once across choice replay and repeated pauses.
+Inserting `red` at byte 4 publishes a new revision with a value at `[4,7)`
+and no diagnostics. The old revision still resolves the key and its error.
+
+The fixture's key is a completed output outside the failed body. This
+placement matters for partial trees. A key inside an unfinished enclosing
+`Make` can be discarded with that recipe, as
+`TestFileFallbackKeepsCompletedChildren` shows. The missing value is
+represented by an error leaf. A frontend that needs a partial assignment
+node can put a local recovery inside the assignment body so its builder
+receives a completed recipe.
+
+### Session outcomes
+
 | Outcome | Caller observes |
 | --- | --- |
 | Invalid grammar or configuration | `Configure` returns `ErrGrammar`. An undeclared runtime move also fails the session with `ErrGrammar`. |
-| Finite malformed input over a conforming source and callbacks within limits | `Done` with a valid error-bearing tree. |
+| Finite malformed input over a conforming source and callbacks within limits | `Done` with a valid error-bearing tree and a nil Go error. |
 | Temporary exhaustion | `Paused` with no published root. Feed the source and resume the same session. |
-| Source, resource or construction failure | Fatal error with its category and available cause. The session still enforces movement, work, depth, virtual token and replay limits during recovery. |
+| Source read error or invalid source event | `Done` with `ErrSource` and no published root. A source-supplied cause remains available through `errors.Is`. |
+| Exhausted resource limit | `Done` with `ErrLimit` and no published root. Recovery remains subject to the session's limits. |
+| Factory error or invalid built node | `Done` with `ErrBuild` and no published root. A factory-supplied cause remains available through `errors.Is`. |
+
+See `TestRecoveryFatalFailures` for the fatal outcomes.
 
 **Current contract.** The chart keeps failed prefixes separate by complete
 replay mark, lexical request, branch-state key and observable commitment.

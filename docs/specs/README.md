@@ -18,6 +18,8 @@ status labels on substantive statements.
   deterministic parsing, expression operators, recovery, packed
   ambiguity, branch-local state, computed lexical requests, and
   whole-buffer editing.
+- [Bounded choice model](choice-model.md) checks nested commitment,
+  rollback and replay for deterministic choices.
 - [bytescan adapter](adapter.md) specifies scanner integration, replay,
   trivia, layout and partial input.
 - [SQL composition example](sql.md) maps shared and dialect syntax, bounded

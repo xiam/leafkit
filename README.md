@@ -1,4 +1,4 @@
-# LeafKit — Parse Anything
+# LeafKit — Build and explore syntax trees
 
 LeafKit is a Go library for writing parsers and the syntax trees they build.
 You can represent `x + 1` as an addition with two children, then walk the tree
@@ -74,6 +74,17 @@ The [Bytescan adapter](docs/specs/adapter.md) connects it to the parser. You
 can also supply your own [token source](docs/specs/parser.md#tokens-layout-and-replay).
 Programs such as [symbolic](https://github.com/xiam/symbolic) and fnlang are the
 first intended users.
+
+When two rules start alike, see [how choices commit](docs/specs/parser.md#choice-decisions).
+Use `Limits.Steps` to [bound parser work](docs/specs/parser.md#progress-and-resource-bounds).
+[Replay](docs/specs/parser.md#tokens-layout-and-replay) uses retained marks
+within one logical input. `Limits.RetainedBytes` bounds replay distance.
+[Recover](docs/specs/parser.md#errors-and-recovery) lets the grammar
+specify where parsing can resume after a syntax error.
+
+For an [editable buffer](docs/specs/parser.md#editable-buffers),
+`EditSession.Apply` returns the current result when the replacement bytes
+are identical. A change triggers a full parse of the new snapshot.
 
 The [three-dialect SQL example](docs/sql-example.md) composes a shared SELECT
 grammar, visits typed trees, and translates a bounded row limit. See the
