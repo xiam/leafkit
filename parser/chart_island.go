@@ -24,6 +24,7 @@ func (c *chart[N]) runIsland(cell *chartCell) {
 		engine: s.engine, source: held, sourceID: s.sourceID, pin: -1,
 		state: cell.key.state, mark: cell.key.point.mark, virtual: cell.key.point.virtual,
 		request: cell.key.request, discarded: cell.key.point.mark.Byte,
+		noSlab: true,
 	}
 	if err := vm.push(cell.key.site); err != nil {
 		c.err = err
@@ -113,7 +114,7 @@ func (c *chart[N]) advanceIsland(cell *chartCell, vm *Session[N], held *heldChar
 		}
 		value.tape = tapeOf(tokens)
 		c.reject(cell, &chartMiss{
-			chartResult: value, found: miss.found, expected: miss.expected, request: miss.request,
+			chartResult: value, found: miss.found, expected: miss.patterns(), request: miss.request,
 			commit: vm.mark != cell.key.point.mark || vm.repairCount != 0,
 		})
 		return

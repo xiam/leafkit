@@ -147,17 +147,108 @@ func TestDanglingElseKeepsBothFullReadings(t *testing.T) {
 	}
 }
 
-func packedExpressionGrammar() p.Grammar {
+func recursiveExpressionGrammar(policy p.Policy) p.Grammar {
 	expr := p.Ref("expr")
+	choice := p.ChoiceSpec{Policy: policy}
+	if policy == p.All {
+		choice.Slot = "expr"
+	}
 	return p.Grammar{Start: "expr", Rules: map[string]p.Rule{
-		"expr": chooseAll("expr",
+		"expr": p.Choose(choice,
 			p.Make("expr", "binary", p.Seq(p.Bind("left", expr), skip("+"), p.Bind("right", expr))),
 			p.Make("expr", "number", tagged("number"))),
 	}}
 }
 
+func TestChartRecursiveExpressionConfiguration(t *testing.T) {
+	_, err := p.Configure(recursiveExpressionGrammar(p.All), builders(), p.Limits{})
+	require.NoError(t, err)
+	for _, policy := range []p.Policy{p.First, p.Longest} {
+		ordered := recursiveExpressionGrammar(policy)
+		_, err := p.Configure(ordered, builders(), p.Limits{})
+		require.ErrorIs(t, err, p.ErrGrammar, "policy %v", policy)
+		require.ErrorContains(t, err, "recursion", "policy %v", policy)
+
+		ordered.Rules["expr"] = chooseAll("expr", ordered.Rules["expr"])
+		_, err = p.Configure(ordered, builders(), p.Limits{})
+		require.ErrorIs(t, err, p.ErrGrammar, "policy %v within All", policy)
+		require.ErrorContains(t, err, "ordered or observing rule", "policy %v within All", policy)
+	}
+
+	zeroYield := p.Grammar{Start: "expr", Rules: map[string]p.Rule{
+		"expr": chooseAll("expr",
+			p.Make("expr", "alias", p.Ref("expr")),
+			p.Make("expr", "empty", p.Seq())),
+	}}
+	_, err = p.Configure(zeroYield, builders(), p.Limits{})
+	require.ErrorIs(t, err, p.ErrGrammar)
+	require.ErrorContains(t, err, "zero-yield recursion")
+}
+
+func TestPackedExpressionRootSplitsAndCaptures(t *testing.T) {
+	const input = "1+2+3"
+	wantSplits := []struct {
+		plus        int
+		left, right tree.Span
+	}{
+		{1, span(0, 1), span(2, 5)},
+		{3, span(0, 3), span(4, 5)},
+	}
+	tokens := expressionTokens(input)
+	build := builders()
+	node := build.Node
+	builds := make(map[tree.Node]p.Build[tree.Node])
+	build.Node = func(in p.Build[tree.Node]) (tree.Node, error) {
+		out, err := node(in)
+		if err == nil && in.Kind == "binary" && in.Span == span(0, len(input)) {
+			builds[out] = in
+		}
+		return out, err
+	}
+	build.Ambiguity = func(slot string, full tree.Span, alternatives []tree.Node) (tree.Node, error) {
+		require.Equal(t, "expr", slot)
+		return tree.NewAmbiguity(full, alternatives...), nil
+	}
+	engine := configured(t, recursiveExpressionGrammar(p.All), build, p.Limits{})
+	for _, chunked := range []bool{false, true} {
+		clear(builds)
+		root := parseAmbiguity(t, engine, input, chunked)
+		require.Equal(t, span(0, len(input)), root.Info().Span)
+		require.Equal(t, "(file (leafkit:ambiguity (binary 1 (binary 2 3)) (binary (binary 1 2) 3)))", expressionShape(root))
+		pack := childAt(t, root, 0)
+		require.Equal(t, span(0, len(input)), pack.Info().Span)
+		require.Len(t, builds, len(wantSplits))
+		for i, split := range wantSplits {
+			alternative := childAt(t, pack, i)
+			in, ok := builds[alternative]
+			require.True(t, ok, "root alternative %d did not use the corresponding binary recipe", i)
+			require.Equal(t, "expr", in.Slot)
+			require.Equal(t, span(0, len(input)), alternative.Info().Span)
+			require.Len(t, in.Fields, 2)
+			require.Equal(t, "left", in.Fields[0].Name)
+			require.Equal(t, "right", in.Fields[1].Name)
+			for j, fieldSpan := range []tree.Span{split.left, split.right} {
+				field := in.Fields[j]
+				require.Len(t, field.Nodes, 1)
+				require.Same(t, childAt(t, alternative, j), field.Nodes[0])
+				require.Equal(t, fieldSpan, field.Nodes[0].Info().Span)
+				require.Equal(t, fieldSpan.End-fieldSpan.Start, field.Tokens.Len())
+				for k := 0; k < field.Tokens.Len(); k++ {
+					token, ok := field.Tokens.At(k)
+					require.True(t, ok)
+					require.Equal(t, tokens[fieldSpan.Start+k], token)
+				}
+			}
+			require.Equal(t, 1, in.Tokens.Len())
+			plus, ok := in.Tokens.At(0)
+			require.True(t, ok)
+			require.Equal(t, tokens[split.plus], plus)
+		}
+	}
+}
+
 func TestPackedLeftRecursiveExpression(t *testing.T) {
-	grammar := packedExpressionGrammar()
+	grammar := recursiveExpressionGrammar(p.All)
 	const n = 24
 	input := strings.Repeat("1+", n-1) + "1"
 	build := builders()
@@ -210,7 +301,8 @@ func TestPackedMalformedExpressionKeepsWorkBound(t *testing.T) {
 	// failure should share its subproblems within the chart's work limit.
 	const n = 48
 	input := strings.Repeat("1+", n)
-	engine := configured(t, packedExpressionGrammar(), builders(), p.Limits{Steps: 500_000})
+	grammar := recursiveExpressionGrammar(p.All)
+	engine := configured(t, grammar, builders(), p.Limits{Steps: 500_000})
 	for _, chunked := range []bool{false, true} {
 		root := parseAmbiguity(t, engine, input, chunked)
 		{
@@ -231,6 +323,13 @@ func TestPackedMalformedExpressionKeepsWorkBound(t *testing.T) {
 		require.Truef(t, slices.Equal(problem.Expected, []p.Pattern{p.Kind("number")}), "chunked=%t: unexpected file diagnostic %+v", chunked, problem)
 		require.Lenf(t, problem.Skipped, len(input), "chunked=%t: unexpected file diagnostic %+v", chunked, problem)
 	}
+
+	limited := configured(t, grammar, builders(), p.Limits{Steps: 1})
+	size, available, final := len(input), len(input), true
+	root, status, err := limited.Start(sourceFor(expressionTokens(input), &size, &available, &final), "").Run()
+	require.Equal(t, p.Done, status)
+	require.Nil(t, root)
+	require.ErrorIs(t, err, p.ErrLimit)
 }
 
 func TestUnambiguousChoiceAgreesWithFirst(t *testing.T) {

@@ -111,9 +111,24 @@ type expressionFrame struct {
 	barredPower int // -1 until a non-associative infix reduces at this level.
 }
 
+func (s *Session[N]) allocExprFrame(ef expressionFrame) *expressionFrame {
+	if s.noSlab {
+		ptr := new(expressionFrame)
+		*ptr = ef
+		return ptr
+	}
+	if len(s.exprSlab) == 0 {
+		s.exprSlab = make([]expressionFrame, 16)
+	}
+	ptr := &s.exprSlab[0]
+	s.exprSlab = s.exprSlab[1:]
+	*ptr = ef
+	return ptr
+}
+
 func (s *Session[N]) expression(f *frame, rule site) (bool, error) {
 	if f.expr == nil {
-		f.expr = &expressionFrame{barredPower: -1}
+		f.expr = s.allocExprFrame(expressionFrame{barredPower: -1})
 	}
 	e := f.expr
 	if f.childReturned {
@@ -155,7 +170,7 @@ func (s *Session[N]) expression(f *frame, rule site) (bool, error) {
 			continue
 		}
 		if op.Form == Infix && op.Power == e.barredPower {
-			s.reject(look, request, nil)
+			s.rejectNone(look, request)
 			return false, nil
 		}
 
@@ -174,7 +189,7 @@ func (s *Session[N]) expression(f *frame, rule site) (bool, error) {
 		if err := s.push(f.site); err != nil {
 			return false, err
 		}
-		s.frames[len(s.frames)-1].expr = &expressionFrame{power: power, barredPower: -1}
+		s.frames[len(s.frames)-1].expr = s.allocExprFrame(expressionFrame{power: power, barredPower: -1})
 		return false, nil
 	}
 
@@ -190,23 +205,23 @@ func (s *Session[N]) reduceExpression(f *frame, rule site, child *output) {
 	e := f.expr
 	op := rule.operators[e.operator]
 	interval := tokenInterval{f.entryTokens, len(s.tokens)}
-	operator := captured("operator", e.opToken.tokens, e.opToken)
+	operator := s.captured("operator", e.opToken.tokens, e.opToken)
 	following := tokenInterval{e.opToken.tokens.end, interval.end}
 
 	var fields *output
 	if op.Form == Prefix {
-		fields = join(operator, captured("operand", following, child))
+		fields = s.join(operator, s.captured("operand", following, child))
 	} else {
-		left := captured("left", tokenInterval{interval.start, e.opToken.tokens.start}, f.output)
-		fields = join(left, operator)
+		left := s.captured("left", tokenInterval{interval.start, e.opToken.tokens.start}, f.output)
+		fields = s.join(left, operator)
 		if op.Form == Infix {
-			fields = join(fields, captured("right", following, child))
+			fields = s.join(fields, s.captured("right", following, child))
 			e.barredPower = -1
 			if op.Assoc == NonAssoc {
 				e.barredPower = op.Power
 			}
 		} else if op.tailChild != 0 {
-			fields = join(fields, captured("suffix", following, child))
+			fields = s.join(fields, s.captured("suffix", following, child))
 		}
 	}
 	f.output = s.recordNode(rule.name, op.Kind, f.entry.Byte, interval, fields)

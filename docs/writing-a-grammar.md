@@ -61,6 +61,22 @@ func grammar() p.Grammar {
 }
 ```
 
+## Choose between alternatives
+
+`Choose(ChoiceSpec{}, ...)` tries arms in order and commits as soon as
+an arm succeeds without repair or accepts one token before repair. For
+arms `Name "=" Name` and
+`Name "(" ")"`, that budget commits to the assignment on the `Name`
+in `color()`. Set `Lookahead: 2` to allow retry after the first arm
+expects `=` and finds `(`, or factor out `Name` and start the choice
+at the punctuation.
+
+`Longest` picks the best successful local arm before the enclosing
+rule continues. Use `All` with a shared result slot when several local
+exits need to reach the enclosing rule. For `(Name | Name "(") "(" ")"`
+on `color()`, the shorter arm is the one whose exit lets the suffix
+succeed. See the [choice decision table and token traces](specs/parser.md#choice-decisions).
+
 ## Configure and parse
 
 Pass your grammar and builders to `parser.Configure`. This example's
